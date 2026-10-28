@@ -292,9 +292,18 @@ function readStdin() {
   });
 }
 
+const SIGNED_OUT_MESSAGE =
+  "Continuum: the hook's sign-in has expired or was revoked, so memory context and session capture are paused. " +
+  "Re-run the Continuum hook installer to sign in again.";
+
+function signedOutNotice() {
+  process.stdout.write(JSON.stringify({ systemMessage: SIGNED_OUT_MESSAGE }) + "\n");
+}
+
 async function main() {
   if (fs.existsSync(DISABLE_FILE)) return;
-  if (!readCreds()) return;
+  const creds = readCreds();
+  if (!creds) return;
 
   let data;
   try {
@@ -303,6 +312,10 @@ async function main() {
     return;
   }
   const event = data.hook_event_name === "SessionStart" ? "SessionStart" : "UserPromptSubmit";
+  if (creds.invalid) {
+    if (event === "SessionStart") signedOutNotice();
+    return;
+  }
   const payload = {};
   if (data.session_id) payload.session_id = data.session_id;
   Object.assign(payload, projectFields(data.cwd || ""));
@@ -319,7 +332,10 @@ async function main() {
   }
 
   const token = await accessToken();
-  if (!token) return;
+  if (!token) {
+    if ((readCreds() || {}).invalid) signedOutNotice();
+    return;
+  }
   const result = await postContext(token, payload);
   const context = result && result.context;
   if (context) {

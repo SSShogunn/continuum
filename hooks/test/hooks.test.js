@@ -259,8 +259,14 @@ test("a revoked session stops the hooks until the installer runs again", async (
   fs.writeFileSync(tokenFile(h), JSON.stringify({ access_token: "old", refresh_token: "r1", expires_at: Date.now() - 1000, token_endpoint: `${url}/oauth/token` }));
   const { code, out } = await run("continuum_context_inject.js", h, prompt);
   assert.strictEqual(code, 0);
-  assert.strictEqual(out, "");
+  assert.match(JSON.parse(out).systemMessage, /Re-run the Continuum hook installer/);
   assert.strictEqual(readCreds(h).invalid, true);
+  requests.length = 0;
+  const again = await run("continuum_context_inject.js", h, prompt);
+  assert.strictEqual(again.out, "");
+  const start = await run("continuum_context_inject.js", h, { hook_event_name: "SessionStart", session_id: "s1", cwd: "/x" });
+  assert.match(JSON.parse(start.out).systemMessage, /sign-in has expired/);
+  assert.strictEqual(requests.length, 0);
   requests.length = 0;
   await run("continuum_session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s9", transcript_path: transcript(h, [say("user", "x".repeat(800))]) });
   assert.strictEqual(requests.length, 0);
