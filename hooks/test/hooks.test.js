@@ -93,6 +93,21 @@ function run(script, homeDir, input, extraEnv = {}) {
   });
 }
 
+function gitRepo(parent, name, remote) {
+  const root = path.join(parent, name);
+  fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+  const config = "[core]\n\trepositoryformatversion = 0\n" + (remote ? `[remote "origin"]\n\turl = ${remote}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n` : "");
+  fs.writeFileSync(path.join(root, ".git", "config"), config);
+  return root;
+}
+
+async function sentFrom(h, cwd, extraEnv = {}) {
+  requests.length = 0;
+  await run("continuum_context_inject.js", h, { hook_event_name: "UserPromptSubmit", session_id: "p", prompt: "hi", cwd }, extraEnv);
+  const { query, session_id, ...fields } = requests.find((r) => r.path === "/hook/context").body;
+  return fields;
+}
+
 function transcript(dir, entries) {
   const file = path.join(dir, "t.jsonl");
   fs.writeFileSync(file, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
@@ -115,11 +130,13 @@ test("SessionStart asks for session-start context and answers as SessionStart", 
 test("UserPromptSubmit sends the session id with the query", async () => {
   requests.length = 0;
   const h = home();
-  fs.writeFileSync(path.join(h, ".continuum", "workspace-map.json"), JSON.stringify({ "/repo": "shop" }));
+  const repo = gitRepo(h, "shop", "git@github.com:me/shop.git");
   const { out } = await run("continuum_context_inject.js", h, {
-    hook_event_name: "UserPromptSubmit", session_id: "s1", prompt: "how do we deploy", cwd: "/repo",
+    hook_event_name: "UserPromptSubmit", session_id: "s1", prompt: "how do we deploy", cwd: repo,
   });
-  assert.deepStrictEqual(requests[0].body, { session_id: "s1", workspace: "shop", query: "how do we deploy" });
+  assert.deepStrictEqual(requests[0].body, {
+    session_id: "s1", repo_root: repo, git_remote: "git@github.com:me/shop.git", query: "how do we deploy",
+  });
   assert.strictEqual(JSON.parse(out).hookSpecificOutput.additionalContext, "CTX");
 });
 
@@ -297,10 +314,10 @@ test("a hook skips refreshing while another holds the lock", async () => {
   assert.strictEqual(requests.find((r) => r.path === "/hook/context").authorization, "Bearer still-valid");
 });
 
-test("both hooks carry the same token refresh code", () => {
+test("both hooks carry the same project detection and token refresh code", () => {
   const block = (name) => {
     const src = fs.readFileSync(path.join(HOOKS, name), "utf-8");
-    const start = src.indexOf("const REFRESH_MARGIN_MS");
+    const start = src.indexOf("function readGitFile");
     const end = src.indexOf("\n}\n", src.indexOf("async function accessToken"));
     return src.slice(start, end);
   };
@@ -327,4 +344,55 @@ test("uninstaller still cleans up when the server is unreachable", async () => {
   assert.strictEqual(code, 0);
   assert.match(out, /Couldn't reach Continuum/);
   assert.ok(!fs.existsSync(path.join(h, ".continuum")));
+});
+
+test("project fields come from the enclosing git repo, from any subfolder", async () => {
+  const h = home();
+  const repo = gitRepo(h, "shop", "https://github.com/me/shop");
+  fs.mkdirSync(path.join(repo, "backend", "app"), { recursive: true });
+  const at = await sentFrom(h, path.join(repo, "backend", "app"));
+  assert.deepStrictEqual(at, { repo_root: repo, git_remote: "https://github.com/me/shop" });
+});
+
+test("origin wins over other remotes, and a repo without remotes sends only its root", async () => {
+  const h = home();
+  const multi = gitRepo(h, "multi", null);
+  fs.writeFileSync(path.join(multi, ".git", "config"),
+    '[core]\n\tbare = false\n[remote "upstream"]\n\turl = git@github.com:up/multi.git\n[remote "origin"]\n\turl = git@github.com:me/multi.git\n');
+  assert.strictEqual((await sentFrom(h, multi)).git_remote, "git@github.com:me/multi.git");
+  const bare = gitRepo(h, "scratch", null);
+  assert.deepStrictEqual(await sentFrom(h, bare), { repo_root: bare });
+});
+
+test("a worktree resolves its remote through the main repo", async () => {
+  const h = home();
+  const main = gitRepo(h, "shop", "git@github.com:me/shop.git");
+  const wtGit = path.join(main, ".git", "worktrees", "feature");
+  fs.mkdirSync(wtGit, { recursive: true });
+  fs.writeFileSync(path.join(wtGit, "commondir"), "../..\n");
+  const wt = path.join(h, "shop-feature");
+  fs.mkdirSync(wt);
+  fs.writeFileSync(path.join(wt, ".git"), `gitdir: ${wtGit}\n`);
+  assert.deepStrictEqual(await sentFrom(h, wt), { repo_root: wt, git_remote: "git@github.com:me/shop.git" });
+});
+
+test("outside any repo nothing is sent, and CONTINUUM_PROJECT overrides detection", async () => {
+  const h = home();
+  const loose = path.join(h, "loose");
+  fs.mkdirSync(loose);
+  assert.deepStrictEqual(await sentFrom(h, loose), {});
+  const repo = gitRepo(h, "shop", "git@github.com:me/shop.git");
+  assert.deepStrictEqual(await sentFrom(h, repo, { CONTINUUM_PROJECT: "special" }), { project: "special" });
+  assert.deepStrictEqual(await sentFrom(h, repo, { CONTINUUM_PROJECT: "-" }), { project: "" });
+});
+
+test("session capture sends the same project fields", async () => {
+  requests.length = 0;
+  const h = home();
+  const repo = gitRepo(h, "shop", "git@github.com:me/shop.git");
+  const file = transcript(h, [say("user", "we decided to use postgres " + "x".repeat(600))]);
+  await run("continuum_session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s5", transcript_path: file, cwd: repo });
+  const body = requests.find((r) => r.path === "/hook/session").body;
+  assert.strictEqual(body.repo_root, repo);
+  assert.strictEqual(body.git_remote, "git@github.com:me/shop.git");
 });
