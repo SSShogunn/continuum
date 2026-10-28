@@ -34,9 +34,7 @@ _RECALL_ALIASES: dict[str, str] = {
     "opt_in": "manual",
 }
 
-DIRECTIVE_TYPES = frozenset(
-    {"guideline", "guidelines", "rule", "rules", "directive", "policy", "instruction"}
-)
+DIRECTIVE_CATEGORIES = frozenset({"rule"})
 
 
 def recall_tier(recall: str | None) -> str | None:
@@ -44,17 +42,17 @@ def recall_tier(recall: str | None) -> str | None:
     return _RECALL_ALIASES.get((recall or "").strip().lower().replace("-", "_"))
 
 
-def normalize_recall(recall: str | None, type: str = "") -> str:
+def normalize_recall(recall: str | None, category: str = "") -> str:
     """Map a caller-supplied recall tier onto one of the three real tiers.
 
-    Falls back to the subject `type` so a model that only knows the older
-    `type="guideline"` convention still lands on the always-on tier, and to
+    Falls back to the category, so a `rule` with no explicit tier lands on the
+    always-on tier, and to
     `relevance` for anything unrecognized — an unknown tier must never silently
     promote an entry into every prompt."""
     tier = recall_tier(recall)
     if tier:
         return tier
-    if (type or "").strip().lower() in DIRECTIVE_TYPES:
+    if category_of(category) in DIRECTIVE_CATEGORIES:
         return "always"
     return DEFAULT_RECALL
 
@@ -81,6 +79,59 @@ def rule_like_statements(text: str, limit: int = 4) -> list[str]:
             if len(found) >= limit:
                 break
     return found
+
+
+CATEGORY_DESCRIPTIONS: dict[str, str] = {
+    "rule": "A standing instruction for how the assistant should behave.",
+    "preference": "How the user likes things done: tools, style, workflow.",
+    "decision": "A choice that was made, with its reason.",
+    "fact": "Durable state or knowledge about a project, system or topic.",
+    "howto": "A procedure or set of steps that works.",
+    "incident": "Something that broke, its cause, and the fix.",
+    "environment": "Machines, OS, installed tools, paths, configuration.",
+    "person": "The user or another person: identity, role, background.",
+    "reference": "A pointer to an external resource: URL, doc, dashboard, ticket.",
+}
+
+CATEGORIES = tuple(CATEGORY_DESCRIPTIONS)
+DEFAULT_CATEGORY = "fact"
+
+_CATEGORY_ALIASES: dict[str, str] = {
+    **{c: c for c in CATEGORIES},
+    "guideline": "rule",
+    "guidelines": "rule",
+    "rules": "rule",
+    "directive": "rule",
+    "instruction": "rule",
+    "policy": "rule",
+    "preferences": "preference",
+    "decisions": "decision",
+    "project": "fact",
+    "note": "fact",
+    "knowledge": "fact",
+    "procedure": "howto",
+    "how_to": "howto",
+    "runbook": "howto",
+    "bug": "incident",
+    "issue": "incident",
+    "config": "environment",
+    "setup": "environment",
+    "user": "person",
+    "people": "person",
+    "link": "reference",
+}
+
+
+def category_of(value: str | None) -> str | None:
+    return _CATEGORY_ALIASES.get((value or "").strip().lower().replace("-", "_").replace(" ", "_"))
+
+
+def normalize_category(value: str | None) -> str:
+    return category_of(value) or DEFAULT_CATEGORY
+
+
+def category_block() -> str:
+    return "\n".join(f"- {name}: {desc}" for name, desc in CATEGORY_DESCRIPTIONS.items())
 
 
 EntityType = Literal[

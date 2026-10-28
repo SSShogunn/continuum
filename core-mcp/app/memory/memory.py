@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 from ..infra import pg
 from . import embeddings, kg
 from .embeddings import embed
-from .search import above_floor, rrf_fuse
-from .taxonomy import normalize_recall, recall_tier
+from .search import above_floor, rrf_fuse, scope_filter
+from .taxonomy import normalize_category, normalize_recall, recall_tier
 
 logger = logging.getLogger("continuum.memory")
 
@@ -21,29 +21,36 @@ def clean_name(name: str) -> str:
     return _TAG_SUFFIX.sub("", name).strip() or name.strip()
 
 
+def _iso(value):
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
 async def save(
     name: str,
-    type: str,
+    category: str,
     description: str,
     content: str,
     owner: str = "",
+    project: str = "",
     supersedes: list[str] | None = None,
     recall: str | None = None,
 ) -> dict:
     name = clean_name(name)
-    tier = normalize_recall(recall, type)
+    category = normalize_category(category)
+    tier = normalize_recall(recall, category)
     now = datetime.now(timezone.utc)
     if not supersedes:
         current = await get_entry(name, owner=owner)
         if current and current["archived_at"] is None and (
-            current["type"], current["recall"], current["description"], current["content"]
-        ) == (type, tier, description, content):
+            current["category"], current["recall"], current["description"], current["content"], current["project"]
+        ) == (category, tier, description, content, project):
             # Identical re-save (imports, a model re-sending what it read,
             # session capture restating an entry): nothing to re-embed and no
             # reason to pay for another LLM graph extraction.
             return {
                 "name": name,
-                "type": type,
+                "category": category,
+                "project": project,
                 "recall": tier,
                 "description": description,
                 "updated_at": current["updated_at"].isoformat(),
@@ -54,10 +61,11 @@ async def save(
         async with conn.transaction():
             await conn.execute(
                 """
-                INSERT INTO memory (owner, name, type, recall, description, content, embedding, created_at, updated_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                INSERT INTO memory (owner, name, category, recall, description, content, embedding, created_at, updated_at, project)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 ON CONFLICT (owner, name) DO UPDATE SET
-                    type        = EXCLUDED.type,
+                    category    = EXCLUDED.category,
+                    project     = EXCLUDED.project,
                     recall      = EXCLUDED.recall,
                     description = EXCLUDED.description,
                     content     = EXCLUDED.content,
@@ -65,7 +73,7 @@ async def save(
                     updated_at  = EXCLUDED.updated_at,
                     archived_at = NULL
                 """,
-                owner, name, type, tier, description, content, embedding, now, now,
+                owner, name, category, tier, description, content, embedding, now, now, project,
             )
             if supersedes:
                 await conn.execute(
@@ -76,7 +84,8 @@ async def save(
         kg.schedule_extract(owner, name, f"{description}\n\n{content}", now.isoformat())
     return {
         "name": name,
-        "type": type,
+        "category": category,
+        "project": project,
         "recall": tier,
         "description": description,
         "updated_at": now.isoformat(),
@@ -86,7 +95,7 @@ async def save(
 async def get_entry(name: str, owner: str = "") -> dict | None:
     async with pg.pool().acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT name, type, recall, description, content, updated_at, archived_at "
+            "SELECT name, category, project, recall, description, content, updated_at, archived_at "
             "FROM memory WHERE owner = $1 AND name = $2",
             owner, name,
         )
@@ -109,10 +118,11 @@ async def append(name: str, text: str, owner: str = "") -> dict | None:
     content = f"{entry['content'].rstrip()}\n{addition}"
     return await save(
         name,
-        entry["type"],
+        entry["category"],
         entry["description"],
         content,
         owner=owner,
+        project=entry["project"],
         recall=entry["recall"],
     )
 
@@ -134,15 +144,36 @@ async def set_recall(name: str, recall: str, owner: str = "") -> str | None:
     return None if result == "UPDATE 0" else tier
 
 
+async def move(name: str, project: str, owner: str = "") -> bool:
+    async with pg.pool().acquire() as conn:
+        result = await conn.execute(
+            "UPDATE memory SET project = $1 WHERE owner = $2 AND name = $3",
+            project, owner, name,
+        )
+    return result != "UPDATE 0"
+
+
+async def set_category(name: str, category: str, owner: str = "") -> bool:
+    async with pg.pool().acquire() as conn:
+        result = await conn.execute(
+            "UPDATE memory SET category = $1 WHERE owner = $2 AND name = $3",
+            normalize_category(category), owner, name,
+        )
+    return result != "UPDATE 0"
+
+
 async def search(
     query: str,
     top_k: int = 5,
-    type: str | None = None,
+    category: str | None = None,
     owner: str = "",
     recall_in: list[str] | None = None,
     *,
+    projects: list[str] | None = None,
+    exclude_projects: list[str] | None = None,
     query_embedding: list[float] | None = None,
     min_similarity: float | None = None,
+    lexical: bool = True,
 ) -> list[dict]:
     """Hybrid (semantic + lexical) memory search. `recall_in` restricts the result
     to given recall tiers — the auto-injection path passes ["relevance"] so
@@ -158,19 +189,19 @@ async def search(
 
     filters = ["owner = $1", "archived_at IS NULL"]
     params: list = [owner]
-    if type:
-        params.append(type)
-        filters.append(f"type = ${len(params)}")
+    if category:
+        params.append(normalize_category(category))
+        filters.append(f"category = ${len(params)}")
     if recall_in:
         params.append(list(recall_in))
         filters.append(f"recall = ANY(${len(params)}::text[])")
-    where = " AND ".join(filters)
+    where = " AND ".join(filters) + scope_filter(params, projects, exclude_projects)
     n = len(params)
 
     async with pg.pool().acquire() as conn:
         semantic = await conn.fetch(
             f"""
-            SELECT name, type, recall, description, content, updated_at,
+            SELECT name, category, project, recall, description, content, updated_at,
                    1 - (embedding <=> ${n + 1}) AS similarity
             FROM memory
             WHERE {where}
@@ -179,9 +210,9 @@ async def search(
             """,
             *params, query_embedding, pool_size,
         )
-        lexical = await conn.fetch(
+        lexical_rows = [] if not lexical else await conn.fetch(
             f"""
-            SELECT name, type, recall, description, content, updated_at
+            SELECT name, category, project, recall, description, content, updated_at
             FROM memory
             WHERE {where}
               AND content_tsv @@ plainto_tsquery('english', ${n + 1})
@@ -191,7 +222,7 @@ async def search(
             *params, query, pool_size,
         )
 
-    scores, rows = rrf_fuse((above_floor(semantic, min_similarity), lexical), key="name")
+    scores, rows = rrf_fuse((above_floor(semantic, min_similarity), lexical_rows), key="name")
 
     now = datetime.now(timezone.utc)
     scored = []
@@ -210,7 +241,8 @@ async def search(
         updated_at = row["updated_at"]
         results.append({
             "name": row["name"],
-            "type": row["type"],
+            "category": row["category"],
+            "project": row["project"],
             "recall": row["recall"],
             "description": row["description"],
             "content": row["content"],
@@ -220,20 +252,23 @@ async def search(
     return results
 
 
-async def list_directives(owner: str = "") -> list[dict]:
+async def list_directives(owner: str = "", projects: list[str] | None = None) -> list[dict]:
     """Always-on entries, newest first — the tier the auto-context hook injects
     verbatim on every message regardless of topic."""
+    params: list = [owner]
+    scope = scope_filter(params, projects)
     async with pg.pool().acquire() as conn:
         rows = await conn.fetch(
-            "SELECT name, type, description, content, updated_at FROM memory "
-            "WHERE owner = $1 AND recall = 'always' AND archived_at IS NULL "
+            "SELECT name, category, project, description, content, updated_at FROM memory "
+            f"WHERE owner = $1 AND recall = 'always' AND archived_at IS NULL{scope} "
             "ORDER BY updated_at DESC",
-            owner,
+            *params,
         )
     return [
         {
             "name": row["name"],
-            "type": row["type"],
+            "category": row["category"],
+            "project": row["project"],
             "description": row["description"],
             "content": row["content"],
         }
@@ -241,29 +276,33 @@ async def list_directives(owner: str = "") -> list[dict]:
     ]
 
 
-async def list_entries(type: str | None = None, owner: str = "", include_archived: bool = False) -> list[dict]:
-    archived_clause = "" if include_archived else "AND archived_at IS NULL"
+async def list_entries(
+    category: str | None = None,
+    owner: str = "",
+    include_archived: bool = False,
+    projects: list[str] | None = None,
+) -> list[dict]:
+    params: list = [owner]
+    where = "owner = $1" + ("" if include_archived else " AND archived_at IS NULL")
+    if category:
+        params.append(normalize_category(category))
+        where += f" AND category = ${len(params)}"
+    where += scope_filter(params, projects)
     async with pg.pool().acquire() as conn:
-        if type:
-            rows = await conn.fetch(
-                f"SELECT name, type, recall, description, updated_at, archived_at FROM memory "
-                f"WHERE owner = $1 AND type = $2 {archived_clause} ORDER BY updated_at DESC",
-                owner, type,
-            )
-        else:
-            rows = await conn.fetch(
-                f"SELECT name, type, recall, description, updated_at, archived_at FROM memory "
-                f"WHERE owner = $1 {archived_clause} ORDER BY updated_at DESC",
-                owner,
-            )
+        rows = await conn.fetch(
+            "SELECT name, category, project, recall, description, updated_at, archived_at FROM memory "
+            f"WHERE {where} ORDER BY updated_at DESC",
+            *params,
+        )
     return [
         {
             "name": row["name"],
-            "type": row["type"],
+            "category": row["category"],
+            "project": row["project"],
             "recall": row["recall"],
             "description": row["description"],
-            "updated_at": row["updated_at"].isoformat() if hasattr(row["updated_at"], "isoformat") else row["updated_at"],
-            "archived_at": row["archived_at"].isoformat() if row["archived_at"] else None,
+            "updated_at": _iso(row["updated_at"]),
+            "archived_at": _iso(row["archived_at"]) if row["archived_at"] else None,
         }
         for row in rows
     ]
@@ -287,58 +326,52 @@ async def restore(name: str, owner: str = "") -> bool:
     return result != "UPDATE 0"
 
 
-async def list_full(owner: str = "") -> list[dict]:
+async def list_full(owner: str = "", projects: list[str] | None = None) -> list[dict]:
+    params: list = [owner]
+    scope = scope_filter(params, projects)
     async with pg.pool().acquire() as conn:
         rows = await conn.fetch(
-            "SELECT name, type, recall, description, content, created_at, updated_at, archived_at FROM memory "
-            "WHERE owner = $1 ORDER BY updated_at DESC",
-            owner,
+            "SELECT name, category, project, recall, description, content, created_at, updated_at, archived_at "
+            f"FROM memory WHERE owner = $1{scope} ORDER BY updated_at DESC",
+            *params,
         )
     return [
         {
             "name": row["name"],
-            "type": row["type"],
+            "category": row["category"],
+            "project": row["project"],
             "recall": row["recall"],
             "description": row["description"],
             "content": row["content"],
-            "created_at": row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else row["created_at"],
-            "updated_at": row["updated_at"].isoformat() if hasattr(row["updated_at"], "isoformat") else row["updated_at"],
-            "archived_at": row["archived_at"].isoformat() if row["archived_at"] else None,
+            "created_at": _iso(row["created_at"]),
+            "updated_at": _iso(row["updated_at"]),
+            "archived_at": _iso(row["archived_at"]) if row["archived_at"] else None,
         }
         for row in rows
     ]
 
 
-async def list_by_names(names: list[str], owner: str = "") -> list[dict]:
+async def list_by_names(names: list[str], owner: str = "", projects: list[str] | None = None) -> list[dict]:
+    params: list = [owner, names]
+    scope = scope_filter(params, projects)
     async with pg.pool().acquire() as conn:
         rows = await conn.fetch(
-            "SELECT name, type, recall, description, content, updated_at FROM memory "
-            "WHERE owner = $1 AND name = ANY($2::text[]) ORDER BY updated_at DESC",
-            owner, names,
+            "SELECT name, category, project, recall, description, content, updated_at FROM memory "
+            f"WHERE owner = $1 AND name = ANY($2::text[]) AND archived_at IS NULL{scope} ORDER BY updated_at DESC",
+            *params,
         )
     return [
         {
             "name": row["name"],
-            "type": row["type"],
+            "category": row["category"],
+            "project": row["project"],
             "recall": row["recall"],
             "description": row["description"],
             "content": row["content"],
-            "updated_at": row["updated_at"].isoformat() if hasattr(row["updated_at"], "isoformat") else row["updated_at"],
+            "updated_at": _iso(row["updated_at"]),
         }
         for row in rows
     ]
-
-
-async def list_workspaces(clerk_id: str) -> list[str]:
-    async with pg.pool().acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT DISTINCT owner FROM memory WHERE split_part(owner, ':', 1) = $1",
-            clerk_id,
-        )
-    prefix_len = len(clerk_id) + 1
-    workspaces = {row["owner"][prefix_len:] for row in rows}
-    workspaces.add("default")
-    return sorted(workspaces)
 
 
 async def delete(name: str, owner: str = "") -> bool:
@@ -350,17 +383,11 @@ async def delete(name: str, owner: str = "") -> bool:
     return result != "DELETE 0"
 
 
-async def delete_workspace(owner: str = "") -> int:
-    async with pg.pool().acquire() as conn:
-        result = await conn.execute("DELETE FROM memory WHERE owner = $1", owner)
-    return int(result.split()[-1])
-
-
 async def delete_account(clerk_id: str) -> int:
     async with pg.pool().acquire() as conn:
-        result = await conn.execute(
-            "DELETE FROM memory WHERE split_part(owner, ':', 1) = $1", clerk_id
-        )
+        async with conn.transaction():
+            result = await conn.execute("DELETE FROM memory WHERE owner = $1", clerk_id)
+            await conn.execute("DELETE FROM project WHERE owner = $1", clerk_id)
     return int(result.split()[-1])
 
 
@@ -387,58 +414,33 @@ async def set_hook_context_enabled(clerk_id: str, enabled: bool) -> None:
 
 
 async def get_memory_stats(clerk_id: str) -> dict:
-    prefix_len = len(clerk_id) + 1
     async with pg.pool().acquire() as conn:
-        total = await conn.fetchval(
-            "SELECT COUNT(*) FROM memory WHERE split_part(owner, ':', 1) = $1", clerk_id
-        )
-        by_type = await conn.fetch(
-            """
-            SELECT type, COUNT(*) AS count
-            FROM memory
-            WHERE split_part(owner, ':', 1) = $1
-            GROUP BY type
-            ORDER BY count DESC
-            """,
+        total = await conn.fetchval("SELECT COUNT(*) FROM memory WHERE owner = $1", clerk_id)
+        by_category = await conn.fetch(
+            "SELECT category, COUNT(*) AS count FROM memory WHERE owner = $1 "
+            "GROUP BY category ORDER BY count DESC",
             clerk_id,
         )
         by_recall = await conn.fetch(
-            """
-            SELECT recall, COUNT(*) AS count
-            FROM memory
-            WHERE split_part(owner, ':', 1) = $1 AND archived_at IS NULL
-            GROUP BY recall
-            ORDER BY count DESC
-            """,
+            "SELECT recall, COUNT(*) AS count FROM memory WHERE owner = $1 AND archived_at IS NULL "
+            "GROUP BY recall ORDER BY count DESC",
             clerk_id,
         )
-        by_owner = await conn.fetch(
-            """
-            SELECT owner, COUNT(*) AS count
-            FROM memory
-            WHERE split_part(owner, ':', 1) = $1
-            GROUP BY owner
-            ORDER BY count DESC
-            """,
+        by_project = await conn.fetch(
+            "SELECT project, COUNT(*) AS count FROM memory WHERE owner = $1 "
+            "GROUP BY project ORDER BY count DESC",
             clerk_id,
         )
         created_per_day = await conn.fetch(
-            """
-            SELECT date_trunc('day', created_at) AS day, COUNT(*) AS count
-            FROM memory
-            WHERE split_part(owner, ':', 1) = $1
-            GROUP BY day
-            ORDER BY day
-            """,
+            "SELECT date_trunc('day', created_at) AS day, COUNT(*) AS count FROM memory "
+            "WHERE owner = $1 GROUP BY day ORDER BY day",
             clerk_id,
         )
     return {
         "total_entries": total,
-        "by_type": [{"type": r["type"], "count": r["count"]} for r in by_type],
+        "by_category": [{"category": r["category"], "count": r["count"]} for r in by_category],
         "by_recall": [{"recall": r["recall"], "count": r["count"]} for r in by_recall],
-        "by_workspace": [
-            {"workspace": r["owner"][prefix_len:], "count": r["count"]} for r in by_owner
-        ],
+        "by_project": [{"project": r["project"], "count": r["count"]} for r in by_project],
         "created_per_day": [
             {"day": r["day"].date().isoformat(), "count": r["count"]}
             for r in created_per_day
@@ -454,16 +456,20 @@ async def stop() -> None:
     logger.info("Memory store stopped")
 
 
-async def nearest(owner: str, query_embedding: list[float]) -> tuple[str, float] | None:
+async def nearest(
+    owner: str, query_embedding: list[float], projects: list[str] | None = None
+) -> tuple[str, float] | None:
     """The single closest active entry by cosine, any recall tier — used to
     catch a new entry that restates an existing one under a different name."""
+    params: list = [owner, query_embedding]
+    scope = scope_filter(params, projects)
     async with pg.pool().acquire() as conn:
         row = await conn.fetchrow(
-            """
+            f"""
             SELECT name, 1 - (embedding <=> $2) AS similarity FROM memory
-            WHERE owner = $1 AND archived_at IS NULL
+            WHERE owner = $1 AND archived_at IS NULL{scope}
             ORDER BY embedding <=> $2 LIMIT 1
             """,
-            owner, query_embedding,
+            *params,
         )
     return (row["name"], float(row["similarity"])) if row else None

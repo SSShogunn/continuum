@@ -85,28 +85,31 @@ def _resolve_prompt(edges: list[NewEdge], candidates: dict[int, list]) -> str:
     )
 
 
-async def resolve_edges(conn, owner: str, episode_name: str, edges: list[NewEdge], now: datetime) -> int:
+async def resolve_edges(
+    conn, owner: str, episode_name: str, edges: list[NewEdge], now: datetime, project: str = ""
+) -> int:
     edges = _dedup_within_batch(edges)
 
     candidates: dict[int, list] = {}
     for i, e in enumerate(edges):
         rows = await conn.fetch(
             """
-            SELECT id, fact FROM entity_edge
-            WHERE owner = $1 AND expired_at IS NULL
+            SELECT e.id, e.fact FROM entity_edge e
+            JOIN memory m ON m.owner = e.owner AND m.name = e.episode_name
+            WHERE e.owner = $1 AND e.expired_at IS NULL AND m.project = $7
               AND (
-                (source_id = $2 AND target_id = $3)
-                OR (source_id = $3 AND target_id = $2)
+                (e.source_id = $2 AND e.target_id = $3)
+                OR (e.source_id = $3 AND e.target_id = $2)
                 OR (
-                    (source_id = $2 OR target_id = $2 OR source_id = $3 OR target_id = $3)
-                    AND 1 - (fact_embedding <=> $4) >= $5
+                    (e.source_id = $2 OR e.target_id = $2 OR e.source_id = $3 OR e.target_id = $3)
+                    AND 1 - (e.fact_embedding <=> $4) >= $5
                 )
               )
-            ORDER BY fact_embedding <=> $4
+            ORDER BY e.fact_embedding <=> $4
             LIMIT $6
             """,
             owner, e.source_id, e.target_id, e.fact_embedding,
-            SEMANTIC_CANDIDATE_COSINE, CANDIDATE_LIMIT,
+            SEMANTIC_CANDIDATE_COSINE, CANDIDATE_LIMIT, project,
         )
         if rows:
             candidates[i] = rows

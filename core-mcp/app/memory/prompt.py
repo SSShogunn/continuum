@@ -15,34 +15,46 @@ HOOK_LINK_FANOUT = int(os.environ.get("CONTINUUM_HOOK_LINK_FANOUT", "3"))
 HOOK_FACT_LIMIT = int(os.environ.get("CONTINUUM_HOOK_FACT_LIMIT", "6"))
 HOOK_ITEM_FLOOR = float(os.environ.get("CONTINUUM_HOOK_ITEM_FLOOR", "0.55"))
 HOOK_ITEM_MARGIN = float(os.environ.get("CONTINUUM_HOOK_ITEM_MARGIN", "0.05"))
+HOOK_CROSS_PROJECT_FLOOR = float(os.environ.get("CONTINUUM_HOOK_CROSS_PROJECT_FLOOR", "0.82"))
+HOOK_CROSS_PROJECT_LIMIT = int(os.environ.get("CONTINUUM_HOOK_CROSS_PROJECT_LIMIT", "2"))
+
+
+def scope_for(project: str) -> list[str]:
+    return ["", project] if project else [""]
+
+
+def _origin(e: dict, project: str) -> str:
+    p = e.get("project", "")
+    return "" if p in ("", project) else f" (from project {p})"
 
 
 def _memory_block(e: dict) -> str:
-    return f"## {e['name']} [{e['type']}]\n{e['description']}\n\n{e['content']}"
+    where = f" · {e['project']}" if e.get("project") else ""
+    return f"## {e['name']} [{e['category']}{where}]\n{e['description']}\n\n{e['content']}"
 
 
 def _memory_section(entries: list[dict]) -> str:
     return "\n\n---\n\n".join(_memory_block(e) for e in entries)
 
 
-def _fact_lines(facts: list[dict]) -> str:
+def _fact_lines(facts: list[dict], project: str = "") -> str:
     return "\n".join(
-        f"- {f['source']} {f['predicate']} {f['target']}: {f['fact']} (from {f['episode_name']})"
+        f"- {f['source']} {f['predicate']} {f['target']}: {f['fact']} (from {f['episode_name']}){_origin(f, project)}"
         for f in facts
     )
 
 
-async def build_full(owner: str) -> str:
-    entries = await memory.list_full(owner)
+async def build_full(owner: str, projects: list[str] | None = None) -> str:
+    entries = await memory.list_full(owner, projects=projects)
     if not entries:
         return "No memory entries found."
     return "# Continuum Memory Export\n\n" + _memory_section(entries)
 
 
-async def build_search(owner: str, query: str, top_k: int = 8) -> str:
+async def build_search(owner: str, query: str, top_k: int = 8, projects: list[str] | None = None) -> str:
     entries, facts = await asyncio.gather(
-        memory.search(query, top_k=top_k, owner=owner),
-        search.fact_search(owner, query, top_k=top_k),
+        memory.search(query, top_k=top_k, owner=owner, projects=projects),
+        search.fact_search(owner, query, top_k=top_k, projects=projects),
     )
     parts = [f"# Continuum Memory Export — topic: {query}"]
     parts.append(
@@ -52,10 +64,10 @@ async def build_search(owner: str, query: str, top_k: int = 8) -> str:
     return "\n\n".join(parts)
 
 
-async def build_selection(owner: str, names: list[str]) -> str:
+async def build_selection(owner: str, names: list[str], projects: list[str] | None = None) -> str:
     if not names:
         return "No memory entries selected."
-    entries = await memory.list_by_names(names, owner=owner)
+    entries = await memory.list_by_names(names, owner=owner, projects=projects)
     if not entries:
         return "No memory entries found."
     return "# Continuum Memory Export — selected entries\n\n" + _memory_section(entries)
@@ -109,7 +121,7 @@ def _directive_section(entries: list[dict]) -> str:
 
 
 async def _linked_entries(
-    entries: dict[str, dict], skip: set[str], owners: list[str]
+    entries: dict[str, dict], skip: set[str], owner: str, projects: list[str]
 ) -> list[dict]:
     """Entries reachable by one `[[wikilink]]` hop from something that already
     matched. The link graph is hand-curated — a link is a stronger statement of
@@ -124,13 +136,8 @@ async def _linked_entries(
         return []
 
     names = list(wanted)[:HOOK_LINK_FANOUT]
-    fetched = await asyncio.gather(*(memory.list_by_names(names, owner=o) for o in owners))
-    seen: dict[str, dict] = {}
-    for owner_rows in fetched:
-        for row in owner_rows:
-            if row["name"] not in seen:
-                seen[row["name"]] = {**row, "linked_from": wanted[row["name"]]}
-    return list(seen.values())
+    rows = await memory.list_by_names(names, owner=owner, projects=projects)
+    return [{**row, "linked_from": wanted[row["name"]]} for row in rows]
 
 
 def directives_digest(directives: dict[str, dict]) -> str:
@@ -142,17 +149,14 @@ def directives_digest(directives: dict[str, dict]) -> str:
     return h.hexdigest()
 
 
-async def _directives(owners: list[str]) -> dict[str, dict]:
-    results = await asyncio.gather(*(memory.list_directives(o) for o in owners))
-    directives: dict[str, dict] = {}
-    for owner_directives in results:
-        for d in owner_directives:
-            directives.setdefault(d["name"], d)
-    return directives
+async def _directives(owner: str, projects: list[str]) -> dict[str, dict]:
+    return {d["name"]: d for d in await memory.list_directives(owner, projects=projects)}
 
 
-def _scope_note(workspace: str, extra_owner: str | None) -> str:
-    return f"[Continuum memory — active workspace: {workspace}" + (" (+ default)]" if extra_owner else "]")
+def _scope_note(project: str) -> str:
+    if project:
+        return f"[Continuum memory — project: {project} (+ global)]"
+    return "[Continuum memory — global only: no project detected for this folder]"
 
 
 def _fact_key(f: dict) -> str:
@@ -161,20 +165,18 @@ def _fact_key(f: dict) -> str:
 
 async def build_session_start_context(
     owner: str,
-    extra_owner: str | None = None,
-    workspace: str = "default",
+    project: str = "",
     session: "HookSession | None" = None,
 ) -> dict:
     """Context for a SessionStart hook (startup, resume, clear, compaction).
     Standing rules are delivered here, once, instead of on every prompt; the
     session's record of what it has seen is reset, since compaction or /clear
     removed earlier injections from the model's view."""
-    owners = [owner] if not extra_owner or extra_owner == owner else [owner, extra_owner]
-    directives = await _directives(owners)
+    directives = await _directives(owner, scope_for(project))
     if session:
         await session.reset()
         await session.set_directives_digest(directives_digest(directives))
-    parts = [_scope_note(workspace, extra_owner)]
+    parts = [_scope_note(project)]
     if directives:
         parts.append(_directive_section(list(directives.values())))
     return {"context": "\n\n".join(parts), "directives": list(directives)}
@@ -184,9 +186,8 @@ async def build_hook_context(
     owner: str,
     query: str,
     top_k: int = 3,
-    extra_owner: str | None = None,
+    project: str = "",
     recent: str | None = None,
-    workspace: str = "default",
     session: "HookSession | None" = None,
 ) -> dict:
     """Context for automatic per-message injection (e.g. a UserPromptSubmit hook).
@@ -210,11 +211,9 @@ async def build_hook_context(
     again only if they change; memories and facts are sent the first time they
     match. Without one, every prompt gets everything, as before.
 
-    `extra_owner` (e.g. the account's `default` workspace when `owner` is a
-    project-scoped one) is merged in so switching to a project workspace can't
-    hide cross-project rules or facts like identity/preferences that still live in
-    `default`. Results from both are ranked together, not concatenated.
-    `workspace` is that scope's name, stated in the rendered header.
+    `project` is the project resolved from the hook's folder. Global entries and
+    that project's are searched together; other projects' entries surface only
+    above HOOK_CROSS_PROJECT_FLOOR, labelled with where they came from.
 
     `recent` is the tail of the conversation. A short message is usually deictic
     ("do the same for the other one", "why?") and embeds nowhere near anything
@@ -229,7 +228,7 @@ async def build_hook_context(
 
     Returns the rendered context plus what went into it, so the caller can log
     which memories were actually injected."""
-    owners = [owner] if not extra_owner or extra_owner == owner else [owner, extra_owner]
+    in_scope = scope_for(project)
 
     retrieval_query = query
     expanded = False
@@ -237,7 +236,7 @@ async def build_hook_context(
         retrieval_query = f"{query}\n{recent[-HOOK_RECENT_CHARS:]}"
         expanded = True
 
-    directives = await _directives(owners)
+    directives = await _directives(owner, in_scope)
     send_directives = bool(directives)
     directives_updated = False
     if session and directives:
@@ -249,43 +248,51 @@ async def build_hook_context(
             await session.set_directives_digest(digest)
 
     query_embedding = await embed(retrieval_query[:2000])
-    tops = await asyncio.gather(*(search.top_similarity(o, query_embedding) for o in owners))
-    relevant_owners = [o for o, (m, f) in zip(owners, tops) if max(m, f) >= search.HOOK_RELEVANCE_GATE]
-    best_memory = max((m for o, (m, _) in zip(owners, tops) if o in relevant_owners), default=0.0)
-    best_fact = max((f for o, (_, f) in zip(owners, tops) if o in relevant_owners), default=0.0)
+    best_memory, best_fact = await search.top_similarity(owner, query_embedding, in_scope)
+    gate_passed = max(best_memory, best_fact) >= search.HOOK_RELEVANCE_GATE
     memory_floor = max(HOOK_ITEM_FLOOR, best_memory - HOOK_ITEM_MARGIN)
     fact_floor = max(HOOK_ITEM_FLOOR, best_fact - HOOK_ITEM_MARGIN)
 
     entries: dict[str, dict] = {}
     facts: dict[str, dict] = {}
-    if relevant_owners:
-        results = await asyncio.gather(*(
-            asyncio.gather(
-                memory.search(
-                    retrieval_query, top_k=top_k, owner=o, recall_in=["relevance"],
-                    query_embedding=query_embedding, min_similarity=memory_floor,
-                ),
-                search.fact_search(
-                    o, retrieval_query, top_k=HOOK_FACT_LIMIT,
-                    query_embedding=query_embedding, min_similarity=fact_floor,
-                ),
-            )
-            for o in relevant_owners
-        ))
-        for owner_entries, owner_facts in results:
-            for e in owner_entries:
-                if e["name"] not in entries or e["score"] > entries[e["name"]]["score"]:
-                    entries[e["name"]] = e
-            for f in owner_facts:
-                key = _fact_key(f)
-                if key not in facts or f["score"] > facts[key]["score"]:
-                    facts[key] = f
+    searches = [
+        memory.search(
+            retrieval_query, top_k=HOOK_CROSS_PROJECT_LIMIT, owner=owner, recall_in=["relevance"],
+            exclude_projects=in_scope, query_embedding=query_embedding,
+            min_similarity=HOOK_CROSS_PROJECT_FLOOR, lexical=False,
+        ),
+        search.fact_search(
+            owner, retrieval_query, top_k=HOOK_CROSS_PROJECT_LIMIT, exclude_projects=in_scope,
+            query_embedding=query_embedding, min_similarity=HOOK_CROSS_PROJECT_FLOOR, lexical=False,
+        ),
+    ]
+    if gate_passed:
+        searches += [
+            memory.search(
+                retrieval_query, top_k=top_k, owner=owner, recall_in=["relevance"], projects=in_scope,
+                query_embedding=query_embedding, min_similarity=memory_floor,
+            ),
+            search.fact_search(
+                owner, retrieval_query, top_k=HOOK_FACT_LIMIT, projects=in_scope,
+                query_embedding=query_embedding, min_similarity=fact_floor,
+            ),
+        ]
+    results = await asyncio.gather(*searches)
+    cross_entries, cross_facts = results[0], results[1]
+    scoped_entries, scoped_facts = (results[2], results[3]) if gate_passed else ([], [])
+    for e in [*scoped_entries, *cross_entries]:
+        if e["name"] not in entries or e["score"] > entries[e["name"]]["score"]:
+            entries[e["name"]] = e
+    for f in [*scoped_facts, *cross_facts]:
+        key = _fact_key(f)
+        if key not in facts or f["score"] > facts[key]["score"]:
+            facts[key] = f
     for name in directives:
         entries.pop(name, None)
     entries = dict(sorted(entries.items(), key=lambda kv: kv[1]["score"], reverse=True)[:top_k])
     ranked_facts = sorted(facts.values(), key=lambda f: f["score"], reverse=True)[:HOOK_FACT_LIMIT]
 
-    linked = await _linked_entries(entries, set(directives), owners) if entries else []
+    linked = await _linked_entries(entries, set(directives), owner, in_scope) if entries else []
 
     skipped_seen = 0
     if session:
@@ -307,7 +314,8 @@ async def build_hook_context(
         "memories": list(entries),
         "linked": [e["name"] for e in linked],
         "facts": len(ranked_facts),
-        "gate_passed": bool(relevant_owners),
+        "gate_passed": gate_passed,
+        "project": project,
         "expanded": expanded,
         "skipped_seen": skipped_seen,
     }
@@ -315,7 +323,7 @@ async def build_hook_context(
     if not send_directives and not entries and not ranked_facts and not linked:
         return {"context": None, **injected}
 
-    parts = [_scope_note(workspace, extra_owner)]
+    parts = [_scope_note(project)]
     if send_directives:
         section = _directive_section(list(directives.values()))
         if directives_updated:
@@ -326,28 +334,29 @@ async def build_hook_context(
     if entries or ranked_facts or linked:
         related = ["## Possibly relevant to this message"]
         if ranked_facts:
-            related.append(_fact_lines(ranked_facts))
+            related.append(_fact_lines(ranked_facts, project))
         if entries:
             related.append(
-                "\n".join(f"- {e['name']} [{e['type']}]: {e['description']}" for e in entries.values())
+                "\n".join(
+                    f"- {e['name']} [{e['category']}]: {e['description']}{_origin(e, project)}"
+                    for e in entries.values()
+                )
             )
         if linked:
             related.append(
                 "\n".join(
-                    f"- {e['name']} [{e['type']}] (linked from {e['linked_from']}): {e['description']}"
+                    f"- {e['name']} [{e['category']}] (linked from {e['linked_from']}): {e['description']}"
                     for e in linked
                 )
             )
-        related.append(
-            f'(call memory_search with workspace="{workspace}" '
-            "for full detail if needed)"
-        )
+        scope_arg = f'project="{project}"' if project else 'project="global"'
+        related.append(f"(call memory_search with {scope_arg} for full detail if needed)")
         parts.append("\n\n".join(related))
     return {"context": "\n\n".join(parts), **injected}
 
 
-async def build_entity(owner: str, entity: str) -> str:
-    result = await search.graph_search(owner, entity)
+async def build_entity(owner: str, entity: str, projects: list[str] | None = None) -> str:
+    result = await search.graph_search(owner, entity, projects=projects)
     if result is None:
         return "No entity found matching that name."
     node = result["node"]

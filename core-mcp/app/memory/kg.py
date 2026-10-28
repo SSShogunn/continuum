@@ -2,7 +2,6 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
-from .. import auth
 from ..infra import pg
 from ..infra import redis as redis_infra
 from . import edges as edge_resolver
@@ -66,6 +65,11 @@ async def extract(owner: str, name: str, text: str, reference_time_iso: str) -> 
 
     async with pg.pool().acquire() as conn:
         async with conn.transaction():
+            project = await conn.fetchval(
+                "SELECT project FROM memory WHERE owner = $1 AND name = $2", owner, name
+            )
+            if project is None:
+                return
             await conn.execute(
                 "DELETE FROM entity_edge WHERE owner = $1 AND episode_name = $2",
                 owner, name,
@@ -92,54 +96,67 @@ async def extract(owner: str, name: str, text: str, reference_time_iso: str) -> 
                     )
                 )
 
-            edge_count = await edge_resolver.resolve_edges(conn, owner, name, new_edges, now)
+            edge_count = await edge_resolver.resolve_edges(conn, owner, name, new_edges, now, project)
 
     logger.info(
         "Built graph for %s/%s: %d nodes, %d edges", owner, name, len(nodes), edge_count
     )
 
 
-async def get_graph_stats(owners: list[str]) -> dict:
+def _edge_scope(params: list, projects: list[str] | None) -> str:
+    if projects is None:
+        return ""
+    params.append(list(projects))
+    return (
+        " AND EXISTS (SELECT 1 FROM memory m WHERE m.owner = e.owner AND m.name = e.episode_name"
+        f" AND m.project = ANY(${len(params)}::text[]))"
+    )
+
+
+async def get_graph_stats(owner: str, projects: list[str] | None = None) -> dict:
+    params: list = [owner]
+    scope = _edge_scope(params, projects)
     async with pg.pool().acquire() as conn:
+        live = f"e.owner = $1 AND e.expired_at IS NULL{scope}"
         node_count = await conn.fetchval(
-            "SELECT COUNT(*) FROM entity_node WHERE owner = ANY($1::text[])", owners
-        )
-        edge_count = await conn.fetchval(
-            "SELECT COUNT(*) FROM entity_edge WHERE owner = ANY($1::text[]) AND expired_at IS NULL",
-            owners,
-        )
-        by_type = await conn.fetch(
-            """
-            SELECT type, COUNT(*) AS count
-            FROM entity_node
-            WHERE owner = ANY($1::text[])
-            GROUP BY type
-            ORDER BY count DESC
+            f"""
+            SELECT COUNT(DISTINCT n.id) FROM entity_node n
+            JOIN entity_edge e ON e.source_id = n.id OR e.target_id = n.id
+            WHERE {live}
             """,
-            owners,
+            *params,
+        )
+        edge_count = await conn.fetchval(f"SELECT COUNT(*) FROM entity_edge e WHERE {live}", *params)
+        by_type = await conn.fetch(
+            f"""
+            SELECT n.type, COUNT(DISTINCT n.id) AS count FROM entity_node n
+            JOIN entity_edge e ON e.source_id = n.id OR e.target_id = n.id
+            WHERE {live}
+            GROUP BY n.type ORDER BY count DESC
+            """,
+            *params,
         )
         top_entities = await conn.fetch(
-            """
+            f"""
             SELECT n.name, n.type, COUNT(*) AS degree
             FROM entity_node n
-            JOIN entity_edge e
-              ON e.owner = n.owner AND (e.source_id = n.id OR e.target_id = n.id)
-            WHERE n.owner = ANY($1::text[]) AND e.expired_at IS NULL
+            JOIN entity_edge e ON e.source_id = n.id OR e.target_id = n.id
+            WHERE {live}
             GROUP BY n.id, n.name, n.type
             ORDER BY degree DESC
             LIMIT 10
             """,
-            owners,
+            *params,
         )
         superseded = await conn.fetch(
-            """
+            f"""
             SELECT e.fact, e.predicate, e.episode_name, e.valid_at, e.invalid_at, e.expired_at
             FROM entity_edge e
-            WHERE e.owner = ANY($1::text[]) AND e.expired_at IS NOT NULL
+            WHERE e.owner = $1 AND e.expired_at IS NOT NULL{scope}
             ORDER BY e.expired_at DESC
             LIMIT 20
             """,
-            owners,
+            *params,
         )
     return {
         "node_count": node_count,
@@ -163,61 +180,53 @@ async def get_graph_stats(owners: list[str]) -> dict:
     }
 
 
-async def delete_workspace(owner: str) -> None:
+async def prune_orphan_nodes(owner: str) -> None:
     async with pg.pool().acquire() as conn:
-        async with conn.transaction():
-            await conn.execute("DELETE FROM entity_edge WHERE owner = $1", owner)
-            await conn.execute("DELETE FROM entity_node WHERE owner = $1", owner)
+        await conn.execute(
+            """
+            DELETE FROM entity_node n WHERE n.owner = $1 AND NOT EXISTS (
+                SELECT 1 FROM entity_edge e WHERE e.source_id = n.id OR e.target_id = n.id
+            )
+            """,
+            owner,
+        )
 
 
 async def delete_account(clerk_id: str) -> None:
     async with pg.pool().acquire() as conn:
         async with conn.transaction():
-            await conn.execute(
-                "DELETE FROM entity_edge WHERE split_part(owner, ':', 1) = $1", clerk_id
-            )
-            await conn.execute(
-                "DELETE FROM entity_node WHERE split_part(owner, ':', 1) = $1", clerk_id
-            )
+            await conn.execute("DELETE FROM entity_edge WHERE owner = $1", clerk_id)
+            await conn.execute("DELETE FROM entity_node WHERE owner = $1", clerk_id)
 
 
-async def graph_for_owners(owners: list[str]) -> dict:
+async def graph(owner: str, projects: list[str] | None = None) -> dict:
+    params: list = [owner]
+    scope = _edge_scope(params, projects)
     async with pg.pool().acquire() as conn:
         edge_rows = await conn.fetch(
-            """
-            SELECT e.id, e.owner, e.source_id, e.target_id, e.predicate, e.fact,
-                   e.episode_name, e.valid_at
+            f"""
+            SELECT e.id, e.source_id, e.target_id, e.predicate, e.fact, e.episode_name, e.valid_at,
+                   (SELECT m.project FROM memory m WHERE m.owner = e.owner AND m.name = e.episode_name) AS project
             FROM entity_edge e
-            WHERE e.owner = ANY($1::text[]) AND e.expired_at IS NULL
+            WHERE e.owner = $1 AND e.expired_at IS NULL{scope}
             ORDER BY e.created_at
             """,
-            owners,
+            *params,
         )
+        node_ids = list({r["source_id"] for r in edge_rows} | {r["target_id"] for r in edge_rows})
         node_rows = await conn.fetch(
-            """
-            SELECT DISTINCT n.id, n.owner, n.name, n.type, n.summary
-            FROM entity_node n
-            JOIN entity_edge e
-              ON e.owner = n.owner AND (e.source_id = n.id OR e.target_id = n.id)
-            WHERE n.owner = ANY($1::text[]) AND e.expired_at IS NULL
-            """,
-            owners,
+            "SELECT id, name, type, summary FROM entity_node WHERE owner = $1 AND id = ANY($2::bigint[])",
+            owner, node_ids,
         )
     return {
         "nodes": [
-            {
-                "id": r["id"],
-                "workspace": auth.workspace_of(r["owner"]),
-                "name": r["name"],
-                "type": r["type"],
-                "summary": r["summary"],
-            }
+            {"id": r["id"], "name": r["name"], "type": r["type"], "summary": r["summary"]}
             for r in node_rows
         ],
         "edges": [
             {
                 "id": r["id"],
-                "workspace": auth.workspace_of(r["owner"]),
+                "project": r["project"],
                 "source": r["source_id"],
                 "target": r["target_id"],
                 "predicate": r["predicate"],

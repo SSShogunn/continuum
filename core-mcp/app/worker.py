@@ -16,9 +16,12 @@ async def build_graph_job(ctx, owner: str, name: str, text: str, reference_time_
     await kg.extract(owner, name, text, reference_time_iso)
 
 
-async def capture_session_job(ctx, owner: str, session_id: str, transcript: str) -> None:
-    saved = await capture.extract_candidates(owner, session_id, transcript)
-    logger.info("Session capture: saved %d memory entries for owner=%s", saved, owner)
+async def capture_session_job(ctx, owner: str, session_id: str, transcript: str, project: str = "") -> None:
+    if ":" in owner:
+        owner, _, workspace = owner.partition(":")
+        project = "" if workspace == "default" else workspace
+    saved = await capture.extract_candidates(owner, session_id, transcript, project)
+    logger.info("Session capture: saved %d memory entries for owner=%s project=%s", saved, owner, project or "global")
 
 
 async def prune_request_logs_job(ctx) -> None:

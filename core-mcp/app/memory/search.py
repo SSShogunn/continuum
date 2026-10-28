@@ -20,6 +20,17 @@ def above_floor(semantic_rows, floor: float | None) -> list:
     return [r for r in semantic_rows if (r["similarity"] or 0.0) >= floor]
 
 
+def scope_filter(params: list, projects: list[str] | None, exclude: list[str] | None = None, column: str = "project") -> str:
+    clauses = []
+    if projects is not None:
+        params.append(list(projects))
+        clauses.append(f"{column} = ANY(${len(params)}::text[])")
+    if exclude:
+        params.append(list(exclude))
+        clauses.append(f"NOT ({column} = ANY(${len(params)}::text[]))")
+    return "".join(f" AND {c}" for c in clauses)
+
+
 def rrf_fuse(ranked_lists, key: str) -> tuple[dict, dict]:
     """Reciprocal-rank-fuse multiple ranked result sets keyed by `key`."""
     scores: dict = {}
@@ -32,7 +43,7 @@ def rrf_fuse(ranked_lists, key: str) -> tuple[dict, dict]:
     return scores, rows
 
 
-async def graph_search(owner: str, entity: str) -> dict | None:
+async def graph_search(owner: str, entity: str, projects: list[str] | None = None) -> dict | None:
     norm = entity.strip().lower()
     query_embedding = await embed(entity)
     async with pg.pool().acquire() as conn:
@@ -54,17 +65,20 @@ async def graph_search(owner: str, entity: str) -> dict | None:
             if node is None or node["score"] < NODE_MATCH_GATE:
                 return None
 
+        params: list = [owner, node["id"]]
+        scope = scope_filter(params, projects, column="m.project")
         edges = await conn.fetch(
-            """
+            f"""
             SELECT s.name AS source, e.predicate, t.name AS target, e.fact,
-                   e.episode_name, (e.source_id = $2) AS outgoing
+                   e.episode_name, m.project, (e.source_id = $2) AS outgoing
             FROM entity_edge e
             JOIN entity_node s ON s.id = e.source_id
             JOIN entity_node t ON t.id = e.target_id
-            WHERE e.owner = $1 AND e.expired_at IS NULL AND (e.source_id = $2 OR e.target_id = $2)
+            JOIN memory m ON m.owner = e.owner AND m.name = e.episode_name
+            WHERE e.owner = $1 AND e.expired_at IS NULL AND (e.source_id = $2 OR e.target_id = $2){scope}
             ORDER BY e.created_at
             """,
-            owner, node["id"],
+            *params,
         )
     return {
         "node": {"name": node["name"], "type": node["type"], "summary": node["summary"]},
@@ -75,6 +89,7 @@ async def graph_search(owner: str, entity: str) -> dict | None:
                 "target": r["target"],
                 "fact": r["fact"],
                 "episode_name": r["episode_name"],
+                "project": r["project"],
                 "outgoing": r["outgoing"],
             }
             for r in edges
@@ -82,23 +97,30 @@ async def graph_search(owner: str, entity: str) -> dict | None:
     }
 
 
-async def top_similarity(owner: str, query_embedding: list[float]) -> tuple[float, float]:
+async def top_similarity(
+    owner: str, query_embedding: list[float], projects: list[str] | None = None
+) -> tuple[float, float]:
+    params: list = [query_embedding, owner]
+    memory_scope = scope_filter(params, projects)
+    fact_params: list = [query_embedding, owner]
+    fact_scope = scope_filter(fact_params, projects, column="m.project")
     async with pg.pool().acquire() as conn:
         memory_score = await conn.fetchval(
-            """
+            f"""
             SELECT 1 - (embedding <=> $1) FROM memory
-            WHERE owner = $2 AND archived_at IS NULL AND recall = 'relevance'
+            WHERE owner = $2 AND archived_at IS NULL AND recall = 'relevance'{memory_scope}
             ORDER BY embedding <=> $1 LIMIT 1
             """,
-            query_embedding, owner,
+            *params,
         )
         fact_score = await conn.fetchval(
-            """
-            SELECT 1 - (fact_embedding <=> $1) FROM entity_edge
-            WHERE owner = $2 AND expired_at IS NULL
-            ORDER BY fact_embedding <=> $1 LIMIT 1
+            f"""
+            SELECT 1 - (e.fact_embedding <=> $1) FROM entity_edge e
+            JOIN memory m ON m.owner = e.owner AND m.name = e.episode_name
+            WHERE e.owner = $2 AND e.expired_at IS NULL AND m.archived_at IS NULL{fact_scope}
+            ORDER BY e.fact_embedding <=> $1 LIMIT 1
             """,
-            query_embedding, owner,
+            *fact_params,
         )
     return float(memory_score or 0.0), float(fact_score or 0.0)
 
@@ -110,6 +132,9 @@ async def fact_search(
     *,
     query_embedding: list[float] | None = None,
     min_similarity: float | None = None,
+    projects: list[str] | None = None,
+    exclude_projects: list[str] | None = None,
+    lexical: bool = True,
 ) -> list[dict]:
     """Hybrid fact search. Pass `query_embedding` when the caller already has
     one (the hook path embeds once for every owner and channel). With
@@ -118,35 +143,39 @@ async def fact_search(
     if query_embedding is None:
         query_embedding = await embed(query)
     pool_size = top_k * 3
-    async with pg.pool().acquire() as conn:
-        semantic = await conn.fetch(
-            """
-            SELECT e.id, s.name AS source, e.predicate, t.name AS target, e.fact, e.episode_name,
-                   1 - (e.fact_embedding <=> $2) AS similarity
+    base = """
             FROM entity_edge e
             JOIN entity_node s ON s.id = e.source_id
             JOIN entity_node t ON t.id = e.target_id
-            WHERE e.owner = $1 AND e.expired_at IS NULL
+            JOIN memory m ON m.owner = e.owner AND m.name = e.episode_name
+            WHERE e.owner = $1 AND e.expired_at IS NULL AND m.archived_at IS NULL"""
+    columns = "e.id, s.name AS source, e.predicate, t.name AS target, e.fact, e.episode_name, m.project"
+    sem_params: list = [owner, query_embedding, pool_size]
+    sem_scope = scope_filter(sem_params, projects, exclude_projects, column="m.project")
+    lex_params: list = [owner, query, pool_size]
+    lex_scope = scope_filter(lex_params, projects, exclude_projects, column="m.project")
+    async with pg.pool().acquire() as conn:
+        semantic = await conn.fetch(
+            f"""
+            SELECT {columns}, 1 - (e.fact_embedding <=> $2) AS similarity
+            {base}{sem_scope}
             ORDER BY e.fact_embedding <=> $2
             LIMIT $3
             """,
-            owner, query_embedding, pool_size,
+            *sem_params,
         )
-        lexical = await conn.fetch(
-            """
-            SELECT e.id, s.name AS source, e.predicate, t.name AS target, e.fact, e.episode_name
-            FROM entity_edge e
-            JOIN entity_node s ON s.id = e.source_id
-            JOIN entity_node t ON t.id = e.target_id
-            WHERE e.owner = $1 AND e.expired_at IS NULL
+        lexical_rows = [] if not lexical else await conn.fetch(
+            f"""
+            SELECT {columns}
+            {base}{lex_scope}
               AND e.fact_tsv @@ plainto_tsquery('english', $2)
             ORDER BY ts_rank(e.fact_tsv, plainto_tsquery('english', $2)) DESC
             LIMIT $3
             """,
-            owner, query, pool_size,
+            *lex_params,
         )
 
-    scores, rows = rrf_fuse((above_floor(semantic, min_similarity), lexical), key="id")
+    scores, rows = rrf_fuse((above_floor(semantic, min_similarity), lexical_rows), key="id")
     top = sorted(scores, key=lambda i: scores[i], reverse=True)[:top_k]
     return [
         {
@@ -155,6 +184,7 @@ async def fact_search(
             "target": rows[i]["target"],
             "fact": rows[i]["fact"],
             "episode_name": rows[i]["episode_name"],
+            "project": rows[i]["project"],
             "score": scores[i],
         }
         for i in top

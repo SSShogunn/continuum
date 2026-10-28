@@ -4,10 +4,10 @@ import re
 
 from pydantic import BaseModel, Field
 
-from .. import auth
 from . import llm, memory
 from .embeddings import embed
-from .taxonomy import normalize_recall
+from .prompt import scope_for
+from .taxonomy import category_block, normalize_category
 
 logger = logging.getLogger("continuum.capture")
 
@@ -21,7 +21,7 @@ CAPTURE_EXISTING_WITH_CONTENT = int(os.environ.get("CONTINUUM_CAPTURE_EXISTING_W
 CAPTURE_EXISTING_CONTENT_CHARS = int(os.environ.get("CONTINUUM_CAPTURE_EXISTING_CONTENT_CHARS", "700"))
 # A new entry this close to an existing one is the same memory under another
 # name: its new lines are merged into the existing entry instead.
-CAPTURE_DEDUP_SIMILARITY = float(os.environ.get("CONTINUUM_CAPTURE_DEDUP_SIMILARITY", "0.9"))
+CAPTURE_DEDUP_SIMILARITY = float(os.environ.get("CONTINUUM_CAPTURE_DEDUP_SIMILARITY", "0.85"))
 # An update shorter than this fraction of what it replaces is treated as a
 # partial restatement, and only its new lines are appended.
 CAPTURE_MIN_REWRITE_RATIO = float(os.environ.get("CONTINUUM_CAPTURE_MIN_REWRITE_RATIO", "0.6"))
@@ -29,8 +29,8 @@ CAPTURE_MIN_REWRITE_RATIO = float(os.environ.get("CONTINUUM_CAPTURE_MIN_REWRITE_
 
 class Candidate(BaseModel):
     name: str = Field(description="kebab_case or snake_case slug, reusing an existing name to update it")
-    type: str = Field(description="Subject: user, preference, project, reference, person, guideline")
-    recall: str = Field(description='"always" for a standing behavioral rule, else "relevance"')
+    scope: str = Field(description='"global" when it holds in every project, "project" when it is about this project')
+    category: str = Field(description="One of the listed categories")
     description: str = Field(description="One line describing what this entry holds")
     content: str = Field(description="Dense facts or bullets — no conversational filler")
     supersedes: str = Field(default="", description="Existing memory name this replaces, or empty")
@@ -49,6 +49,16 @@ Do NOT extract: what the assistant did step by step, file diffs, transient debug
 anything already obvious from the repository itself, or restatements of the existing memories
 listed below.
 
+Scope every candidate:
+- "global": true regardless of which project is open — who the user is, their preferences and
+  standing rules for the assistant, their machines and environment.
+- "project": about the project this session works in — its code, architecture, decisions,
+  incidents, commands, people and state.
+{project_rule}
+
+Category, one of:
+{categories}
+
 Existing memory entries. To update one, reuse its name. For entries shown with their content,
 return the COMPLETE updated content: every still-true line kept, changed facts rewritten, new
 facts added. For entries shown without content, return only the new facts. Set `supersedes`
@@ -58,8 +68,7 @@ when a new entry replaces a differently-named old one.
 Return at most {limit} candidates. Prefer zero over speculative ones — an empty list is a valid
 and common answer for a session that taught you nothing durable.
 
-A standing behavioral rule ("never do X unless asked", "always use Y") must get recall="always".
-Everything else gets recall="relevance".
+A standing behavioral rule ("never do X unless asked", "always use Y") gets category "rule".
 
 --- SESSION TRANSCRIPT ---
 {transcript}
@@ -98,7 +107,8 @@ def _existing_block(listed: list[dict], shown: dict[str, dict]) -> str:
         return "(none yet)"
     out = []
     for e in listed:
-        line = f"- {e['name']} [{e['type']}]: {e['description']}"
+        where = e["project"] or "global"
+        line = f"- {e['name']} [{e['category']}, {where}]: {e['description']}"
         if e["name"] in shown:
             body = shown[e["name"]]["content"].strip()
             if len(body) > CAPTURE_EXISTING_CONTENT_CHARS:
@@ -108,35 +118,38 @@ def _existing_block(listed: list[dict], shown: dict[str, dict]) -> str:
     return "\n".join(out)
 
 
-async def extract_candidates(owner: str, session_id: str, transcript: str) -> int:
+async def extract_candidates(owner: str, session_id: str, transcript: str, project: str = "") -> int:
     """Turn a session transcript (or the part of it since the last capture) into
     memory entries, saved directly. Returns how many entries were written."""
     text = (transcript or "").strip()
     if not text:
         return 0
     text = text[-CAPTURE_TRANSCRIPT_CHARS:]
+    in_scope = scope_for(project)
 
-    clerk_id = owner.partition(":")[0]
-    default_owner = auth.compose_owner(clerk_id, "default")
-    owners = [owner] if owner == default_owner else [owner, default_owner]
-
-    # The entries most related to this transcript go first and carry their
-    # content; the rest of the list is recency order, names only.
     tail = text[-2000:]
     tail_embedding = await embed(tail)
-    related: dict[str, dict] = {}
-    for o in owners:
-        for e in await memory.search(tail, top_k=CAPTURE_EXISTING_WITH_CONTENT, owner=o, query_embedding=tail_embedding):
-            related.setdefault(e["name"], e)
+    related: dict[str, dict] = {
+        e["name"]: e
+        for e in await memory.search(
+            tail, top_k=CAPTURE_EXISTING_WITH_CONTENT, owner=owner, projects=in_scope, query_embedding=tail_embedding
+        )
+    }
     shown = dict(list(related.items())[:CAPTURE_EXISTING_WITH_CONTENT])
     listed = list(shown.values())
-    for o in owners:
-        for e in await memory.list_entries(owner=o):
-            if e["name"] not in related and len(listed) < CAPTURE_EXISTING_LIST:
-                listed.append(e)
-                related[e["name"]] = e
+    for e in await memory.list_entries(owner=owner, projects=in_scope):
+        if e["name"] not in related and len(listed) < CAPTURE_EXISTING_LIST:
+            listed.append(e)
+            related[e["name"]] = e
 
+    project_rule = (
+        f'This session is in project "{project}".'
+        if project
+        else 'No project was detected for this session: return only "global" candidates.'
+    )
     prompt = _PROMPT.format(
+        project_rule=project_rule,
+        categories=category_block(),
         existing=_existing_block(listed, shown),
         limit=CAPTURE_MAX_CANDIDATES,
         transcript=text,
@@ -150,41 +163,45 @@ async def extract_candidates(owner: str, session_id: str, transcript: str) -> in
     written = 0
     for c in result.candidates[:CAPTURE_MAX_CANDIDATES]:
         name, content = memory.clean_name(c.name), c.content.strip()
+        scope = c.scope.strip().lower()
+        if scope == "project" and not project:
+            logger.info("Capture: skipping project fact %r, no project detected", name)
+            continue
+        target = project if scope == "project" else ""
         if name and content:
-            written += await _write_candidate(c, name, content, owners, shown)
+            written += await _write_candidate(c, name, content, owner, target, in_scope, shown)
     return written
 
 
-async def _write_candidate(c: Candidate, name: str, content: str, owners: list[str], shown: dict) -> int:
-    # An entry the candidate names is updated where it already lives — a
-    # preference stored in `default` is not duplicated into the project.
-    target_owner, existing = owners[0], None
-    for o in owners:
-        existing = await memory.get_entry(name, owner=o)
-        if existing is not None:
-            target_owner = o
-            break
+async def _write_candidate(
+    c: Candidate, name: str, content: str, owner: str, target: str, in_scope: list[str], shown: dict
+) -> int:
+    existing = await memory.get_entry(name, owner=owner)
+    if existing is not None and existing["project"] not in in_scope:
+        name = f"{name}-{target or 'global'}"
+        existing = await memory.get_entry(name, owner=owner)
 
     if existing is None:
-        near = await memory.nearest(owners[0], await embed(f"{c.description}\n\n{content}"))
+        near = await memory.nearest(owner, await embed(f"{c.description}\n\n{content}"), projects=in_scope)
         if near and near[1] >= CAPTURE_DEDUP_SIMILARITY:
             logger.info("Capture: %r restates %r (cos %.2f); merging", name, near[0], near[1])
             name = near[0]
-            existing = await memory.get_entry(name, owner=owners[0])
+            existing = await memory.get_entry(name, owner=owner)
 
     action, payload = plan_write(existing, content, content_was_shown=name in shown)
     if action == "skip":
         return 0
     if action == "append":
-        await memory.append(name, payload, owner=target_owner)
+        await memory.append(name, payload, owner=owner)
         return 1
     record = await memory.save(
         name,
-        (c.type or "note").strip(),
+        normalize_category(c.category),
         c.description.strip(),
         payload,
-        owner=target_owner,
-        recall=normalize_recall(c.recall, c.type),
+        owner=owner,
+        project=existing["project"] if existing else target,
+        recall=existing["recall"] if existing else "relevance",
         supersedes=[c.supersedes.strip()] if c.supersedes.strip() else None,
     )
     return 0 if record.get("unchanged") else 1
