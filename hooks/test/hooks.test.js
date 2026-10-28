@@ -15,7 +15,7 @@ let server;
 let url;
 const requests = [];
 let contextReply = { context: "CTX" };
-const auth = { pendingPolls: 1, deviceOutcome: "approve", refreshReply: null };
+const auth = { pendingPolls: 1, deviceOutcome: "approve", refreshReply: null, refreshDelayMs: 0 };
 
 function parseBody(req, body) {
   if (!body) return null;
@@ -53,8 +53,11 @@ before(async () => {
       }
       if (req.url === "/oauth/token") {
         const [status, reply] = tokenReply(parsed);
-        res.statusCode = status;
-        return res.end(JSON.stringify(reply));
+        const delay = parsed.grant_type === "refresh_token" ? auth.refreshDelayMs : 0;
+        return setTimeout(() => {
+          res.statusCode = status;
+          res.end(JSON.stringify(reply));
+        }, delay);
       }
       if (req.url === "/hook/context") return res.end(JSON.stringify(contextReply));
       if (req.url === "/hook/session") return res.end(JSON.stringify({ queued: true }));
@@ -262,6 +265,20 @@ test("a revoked session stops the hooks until the installer runs again", async (
   await run("continuum_session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s9", transcript_path: transcript(h, [say("user", "x".repeat(800))]) });
   assert.strictEqual(requests.length, 0);
   auth.refreshReply = null;
+});
+
+test("a slow refresh reply still saves the rotated refresh token", async () => {
+  requests.length = 0;
+  Object.assign(auth, { refreshReply: null, refreshDelayMs: 2500 });
+  const h = home();
+  fs.writeFileSync(tokenFile(h), JSON.stringify({ access_token: "old", refresh_token: "r1", expires_at: Date.now() + 1000, token_endpoint: `${url}/oauth/token` }));
+  try {
+    await run("continuum_context_inject.js", h, prompt);
+  } finally {
+    auth.refreshDelayMs = 0;
+  }
+  assert.strictEqual(readCreds(h).refresh_token, "r1+");
+  assert.strictEqual(requests.find((r) => r.path === "/hook/context").authorization, "Bearer acc-r1");
 });
 
 test("a hook skips refreshing while another holds the lock", async () => {

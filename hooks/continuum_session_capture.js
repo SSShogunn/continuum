@@ -169,7 +169,7 @@ function projectFields(cwd) {
 }
 
 const REFRESH_MARGIN_MS = 2 * 60 * 1000;
-const REFRESH_TIMEOUT_MS = 1500;
+const REFRESH_TIMEOUT_MS = 10000;
 const LOCK_STALE_MS = 10 * 1000;
 
 function readCreds() {
@@ -188,10 +188,26 @@ function readCreds() {
   }
 }
 
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 function writeCreds(creds) {
+  const data = JSON.stringify(creds);
   const temp = `${TOKEN_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(creds), { mode: 0o600 });
-  fs.renameSync(temp, TOKEN_FILE);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      fs.writeFileSync(temp, data, { mode: 0o600 });
+      fs.renameSync(temp, TOKEN_FILE);
+      return;
+    } catch {
+      pause(100);
+    }
+  }
+  try {
+    fs.rmSync(temp, { force: true });
+  } catch {}
+  fs.writeFileSync(TOKEN_FILE, data, { mode: 0o600 });
 }
 
 function isFresh(creds) {
