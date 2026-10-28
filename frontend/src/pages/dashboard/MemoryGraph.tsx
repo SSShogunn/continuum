@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Locate,
   Maximize2,
-  Layers,
   PanelLeft,
   RotateCcw,
   Search,
@@ -14,7 +13,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useWorkspace } from "@/lib/workspace-context";
+import { projectLabel, useProject } from "@/lib/project-context";
 import { useTheme } from "@/lib/theme-context";
 import { useApiClient } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -37,11 +36,8 @@ import {
   entityColor,
 } from "@/components/graph/entity-palette";
 
-const ALL_WORKSPACES = "__all__";
-
 interface ApiNode {
   id: number;
-  workspace?: string;
   name: string;
   type: string;
   summary: string;
@@ -73,13 +69,12 @@ function readablePredicate(predicate: string) {
 
 export default function MemoryGraphPage() {
   const api = useApiClient();
-  const { workspace, setWorkspaces } = useWorkspace();
+  const { project } = useProject();
   const { resolvedTheme } = useTheme();
 
   const [nodes, setNodes] = useState<ApiNode[]>([]);
   const [edges, setEdges] = useState<ApiEdge[]>([]);
-  const [allWorkspaces, setAllWorkspaces] = useState(false);
-  const [loadedWorkspace, setLoadedWorkspace] = useState<string | null>(null);
+  const [loadedProject, setLoadedProject] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -93,24 +88,23 @@ export default function MemoryGraphPage() {
   const graphHandle = useRef<ForceGraphHandle | null>(null);
   const railListRef = useRef<HTMLDivElement | null>(null);
 
-  const scope = allWorkspaces ? ALL_WORKSPACES : workspace;
-  const scopeLabel = allWorkspaces ? "all workspaces" : `"${workspace}"`;
-  const loading = loadedWorkspace !== scope && error === null;
+  const scope = project;
+  const scopeLabel = projectLabel(project);
+  const loading = loadedProject !== scope && error === null;
 
   useEffect(() => {
     let cancelled = false;
     setError(null);
     api
-      .get<{ nodes: ApiNode[]; edges: ApiEdge[]; workspaces: string[] }>(
-        `/api/memory/graph?workspace=${encodeURIComponent(scope)}`
+      .get<{ nodes: ApiNode[]; edges: ApiEdge[] }>(
+        `/api/memory/graph?project=${encodeURIComponent(scope)}`
       )
       .then((data) => {
         if (cancelled) return;
         setNodes(data.nodes ?? []);
         setEdges(data.edges ?? []);
-        setWorkspaces(data.workspaces ?? ["default"]);
         setSelectedId(null);
-        setLoadedWorkspace(scope);
+        setLoadedProject(scope);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -119,7 +113,7 @@ export default function MemoryGraphPage() {
     return () => {
       cancelled = true;
     };
-  }, [scope, setWorkspaces, api]);
+  }, [scope, api]);
 
   const typeCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -281,16 +275,6 @@ export default function MemoryGraphPage() {
           variant="ghost"
           size="sm"
           className="gap-1.5 text-muted-foreground"
-          aria-pressed={allWorkspaces}
-          onClick={() => setAllWorkspaces((v) => !v)}
-        >
-          <Layers className={cn(allWorkspaces && "text-primary")} />
-          <span className="hidden sm:inline">All workspaces</span>
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="gap-1.5 text-muted-foreground"
           aria-pressed={railOpen}
           onClick={() => setRailOpen((v) => !v)}
         >
@@ -428,11 +412,6 @@ export default function MemoryGraphPage() {
                           style={{ backgroundColor: entityColor(n.type, resolvedTheme) }}
                         />
                         <span className="min-w-0 flex-1 truncate font-mono text-xs">{n.label}</span>
-                        {allWorkspaces && (
-                          <span className="shrink-0 truncate font-mono text-[10px] text-muted-foreground/70">
-                            {nodeById.get(n.id)?.workspace}
-                          </span>
-                        )}
                         <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
                           {n.degree}
                         </span>
@@ -461,7 +440,7 @@ export default function MemoryGraphPage() {
               description={error}
               className="h-full"
               action={
-                <Button size="sm" variant="outline" onClick={() => setLoadedWorkspace(null)}>
+                <Button size="sm" variant="outline" onClick={() => setLoadedProject(null)}>
                   Try again
                 </Button>
               }
@@ -476,7 +455,7 @@ export default function MemoryGraphPage() {
             <EmptyState
               icon={Share2}
               title="No cross-references filed yet"
-              description={`Nothing in "${workspace}" has been decomposed into entities. Save a memory that names people, machines, or projects and its relationships get plotted here.`}
+              description={`Nothing in ${scopeLabel} has been decomposed into entities. Save a memory that names people, machines, or projects and its relationships get plotted here.`}
               className="h-full"
             />
           ) : visible.graphNodes.length === 0 ? (
@@ -563,11 +542,6 @@ export default function MemoryGraphPage() {
                     <Badge variant="secondary" className="font-mono text-[10px]">
                       {selectedNode.type}
                     </Badge>
-                    {allWorkspaces && selectedNode.workspace && (
-                      <Badge variant="outline" className="font-mono text-[10px]">
-                        {selectedNode.workspace}
-                      </Badge>
-                    )}
                     <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
                       {selectedRelations.length} relation
                       {selectedRelations.length === 1 ? "" : "s"}

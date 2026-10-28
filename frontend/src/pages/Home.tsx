@@ -22,7 +22,7 @@ const TOOL_GROUPS: { category: string; tools: { name: string; desc: string }[] }
       { name: "memory_search", desc: "Semantic search over memories and extracted facts" },
       { name: "memory_list", desc: "List saved memory entries" },
       { name: "memory_delete", desc: "Delete a memory entry" },
-      { name: "memory_list_workspaces", desc: "List your project workspaces" },
+      { name: "memory_list_projects", desc: "List the projects your memories belong to" },
     ],
   },
 ];
@@ -76,26 +76,24 @@ export default function Home() {
               One memory, every MCP client. Filed as atomic, cross-referenced facts —
               never a duplicated blob.
             </p>
-            {isLoaded && (
-              <div className={styles.ctaRow}>
-                {isSignedIn ? (
-                  <Link to="/dashboard" className={styles.ctaPrimary}>
-                    Go to dashboard
+            <div className={styles.ctaRow}>
+              {isLoaded && isSignedIn ? (
+                <Link to="/dashboard" className={styles.ctaPrimary}>
+                  Go to dashboard
+                  <ArrowRight size={15} />
+                </Link>
+              ) : (
+                <>
+                  <Link to="/sign-up" className={styles.ctaPrimary}>
+                    Get started
                     <ArrowRight size={15} />
                   </Link>
-                ) : (
-                  <>
-                    <Link to="/sign-up" className={styles.ctaPrimary}>
-                      Get started
-                      <ArrowRight size={15} />
-                    </Link>
-                    <Link to="/sign-in" className={styles.ctaSecondary}>
-                      Sign in
-                    </Link>
-                  </>
-                )}
-              </div>
-            )}
+                  <Link to="/sign-in" className={styles.ctaSecondary}>
+                    Sign in
+                  </Link>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </section>
@@ -190,7 +188,7 @@ export default function Home() {
       <section className={styles.section} style={{ paddingTop: 0 }}>
         <div className={styles.finalCta}>
           <h2 className={styles.finalCtaHeading}>Connect once. Remembered everywhere.</h2>
-          {isLoaded && !isSignedIn && (
+          {!(isLoaded && isSignedIn) && (
             <div className={styles.ctaRow} style={{ marginTop: "1.75rem" }}>
               <Link to="/sign-up" className={styles.ctaPrimary}>
                 Get started

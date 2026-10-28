@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useWorkspace } from "@/lib/workspace-context";
+import { projectLabel, useProject } from "@/lib/project-context";
 import { useApiClient } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,7 +13,7 @@ import { FileOutput } from "lucide-react";
 
 interface MemoryEntry {
   name: string;
-  type: string;
+  category: string;
   description: string;
   content: string;
   updated_at: string;
@@ -29,7 +29,7 @@ type Mode = "all" | "search" | "select" | "entity";
 
 export default function ExportPage() {
   const api = useApiClient();
-  const { workspace } = useWorkspace();
+  const { project } = useProject();
   const [mode, setMode] = useState<Mode>("all");
 
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
@@ -46,9 +46,9 @@ export default function ExportPage() {
   const [generating, setGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const [loadedWorkspace, setLoadedWorkspace] = useState(workspace);
-  if (workspace !== loadedWorkspace) {
-    setLoadedWorkspace(workspace);
+  const [loadedProject, setLoadedProject] = useState(project);
+  if (project !== loadedProject) {
+    setLoadedProject(project);
     setEntriesLoaded(false);
     setNodesLoaded(false);
     setSelected(new Set());
@@ -58,7 +58,7 @@ export default function ExportPage() {
   useEffect(() => {
     if (mode === "select" && !entriesLoaded) {
       api
-        .get<{ entries: MemoryEntry[] }>(`/api/memory?workspace=${encodeURIComponent(workspace)}`)
+        .get<{ entries: MemoryEntry[] }>(`/api/memory?project=${encodeURIComponent(project)}`)
         .then((data) => {
           setEntries(data.entries ?? []);
           setEntriesLoaded(true);
@@ -66,13 +66,13 @@ export default function ExportPage() {
     }
     if (mode === "entity" && !nodesLoaded) {
       api
-        .get<{ nodes: GraphNode[] }>(`/api/memory/graph?workspace=${encodeURIComponent(workspace)}`)
+        .get<{ nodes: GraphNode[] }>(`/api/memory/graph?project=${encodeURIComponent(project)}`)
         .then((data) => {
           setNodes(data.nodes ?? []);
           setNodesLoaded(true);
         });
     }
-  }, [mode, workspace, entriesLoaded, nodesLoaded, api]);
+  }, [mode, project, entriesLoaded, nodesLoaded, api]);
 
   function toggleSelected(name: string) {
     setSelected((prev) => {
@@ -87,7 +87,7 @@ export default function ExportPage() {
     setGenerating(true);
     setOutput(null);
     try {
-      const body: Record<string, unknown> = { workspace, mode };
+      const body: Record<string, unknown> = { project, mode };
       if (mode === "search") body.query = query;
       if (mode === "select") body.names = Array.from(selected);
       if (mode === "entity") body.entity = entity;
@@ -137,7 +137,7 @@ export default function ExportPage() {
 
         <TabsContent value="all">
           <p className="text-sm text-muted-foreground mt-3">
-            Include every memory entry in the &quot;{workspace}&quot; workspace.
+            Include every memory entry in {projectLabel(project)}.
           </p>
         </TabsContent>
 
@@ -165,7 +165,7 @@ export default function ExportPage() {
                 ))}
               </div>
             ) : entries.length === 0 ? (
-              <p className="text-muted-foreground text-sm">No memory entries in this workspace.</p>
+              <p className="text-muted-foreground text-sm">No memory entries in {projectLabel(project)}.</p>
             ) : (
               entries.map((e) => (
                 <label
@@ -181,7 +181,7 @@ export default function ExportPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-sm">{e.name}</span>
-                      <Badge variant="secondary">{e.type}</Badge>
+                      <Badge variant="secondary">{e.category}</Badge>
                     </div>
                     <p className="text-muted-foreground text-xs mt-0.5">{e.description}</p>
                   </div>

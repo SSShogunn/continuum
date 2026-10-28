@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { useWorkspace } from "@/lib/workspace-context";
+import { ALL_PROJECTS, GLOBAL, projectLabel, useProject } from "@/lib/project-context";
 import { relativeTime, stringToHue } from "@/lib/utils";
 import { useApiClient } from "@/lib/api-client";
 import { MemoryMarkdown } from "@/lib/markdown";
@@ -49,7 +49,8 @@ type RecallTier = "always" | "relevance" | "manual";
 
 interface MemoryEntry {
   name: string;
-  type: string;
+  category: string;
+  project: string;
   recall?: RecallTier;
   description: string;
   content: string;
@@ -60,7 +61,8 @@ interface MemoryEntry {
 
 interface ReviewCandidate {
   name: string;
-  type: string;
+  category: string;
+  project: string;
   recall: RecallTier;
   statements: string[];
 }
@@ -68,7 +70,8 @@ interface ReviewCandidate {
 interface EditorState {
   mode: "create" | "edit";
   name: string;
-  type: string;
+  category: string;
+  project: string;
   recall: RecallTier;
   description: string;
   content: string;
@@ -86,14 +89,24 @@ const RECALL_HINTS: Record<RecallTier, string> = {
   manual: "Never auto-injected — only returned by an explicit search.",
 };
 
-const COMMON_TYPES = ["user", "preference", "project", "reference", "person", "note"];
+const CATEGORIES = [
+  "rule",
+  "preference",
+  "decision",
+  "fact",
+  "howto",
+  "incident",
+  "environment",
+  "person",
+  "reference",
+];
 
 function tierOf(e: { recall?: RecallTier }): RecallTier {
   return e.recall ?? "relevance";
 }
 
-function typeDot(type: string) {
-  const hue = stringToHue(type);
+function categoryDot(category: string) {
+  const hue = stringToHue(category);
   return { backgroundColor: `oklch(0.7 0.16 ${hue})` };
 }
 
@@ -103,10 +116,11 @@ function searchText(e: MemoryEntry) {
 
 export default function MemoryPage() {
   const api = useApiClient();
-  const { workspace, setWorkspaces } = useWorkspace();
+  const { project, projects, refreshProjects } = useProject();
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [memory, setMemory] = useState<MemoryEntry[]>([]);
   const [selectedName, setSelectedName] = useState<string | null>(null);
-  const [loadedWorkspace, setLoadedWorkspace] = useState<string | null>(null);
+  const [loadedProject, setLoadedProject] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
@@ -123,17 +137,18 @@ export default function MemoryPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const contentRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const loading = loadedWorkspace !== workspace;
+  const loading = loadedProject !== project;
+  const showProject = project === ALL_PROJECTS;
+  const defaultProject = project === ALL_PROJECTS ? GLOBAL : project;
 
   const refresh = useCallback(async () => {
-    const data = await api.get<{ entries: MemoryEntry[]; workspaces: string[] }>(
-      `/api/memory?workspace=${encodeURIComponent(workspace)}`
+    const data = await api.get<{ entries: MemoryEntry[] }>(
+      `/api/memory?project=${encodeURIComponent(project)}`
     );
     setMemory(data.entries ?? []);
-    setWorkspaces(data.workspaces ?? ["default"]);
-    setLoadedWorkspace(workspace);
+    setLoadedProject(project);
     return data.entries ?? [];
-  }, [api, workspace, setWorkspaces]);
+  }, [api, project]);
 
   useEffect(() => {
     refresh().then(() => setSelectedName(null));
@@ -144,11 +159,11 @@ export default function MemoryPage() {
     setDismissedReview(false);
     api
       .get<{ candidates: ReviewCandidate[] }>(
-        `/api/memory/review?workspace=${encodeURIComponent(workspace)}`
+        `/api/memory/review?project=${encodeURIComponent(project)}`
       )
       .then((data) => setCandidates(data.candidates ?? []))
       .catch(() => setCandidates([]));
-  }, [workspace, api]);
+  }, [project, api]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -168,9 +183,16 @@ export default function MemoryPage() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return memory;
-    return memory.filter((e) => searchText(e).includes(q));
-  }, [memory, search]);
+    return memory.filter(
+      (e) => (categoryFilter === "all" || e.category === categoryFilter) && (!q || searchText(e).includes(q))
+    );
+  }, [memory, search, categoryFilter]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of memory) counts.set(e.category, (counts.get(e.category) ?? 0) + 1);
+    return counts;
+  }, [memory]);
 
   const switcherResults = useMemo(() => {
     const q = switcherQuery.trim().toLowerCase();
@@ -214,7 +236,8 @@ export default function MemoryPage() {
     setEditor({
       mode: "create",
       name,
-      type: "note",
+      category: "fact",
+      project: defaultProject,
       recall: "relevance",
       description: "",
       content: "",
@@ -223,7 +246,15 @@ export default function MemoryPage() {
 
   function startCreate() {
     setEditorError(null);
-    setEditor({ mode: "create", name: "", type: "note", recall: "relevance", description: "", content: "" });
+    setEditor({
+      mode: "create",
+      name: "",
+      category: "fact",
+      project: defaultProject,
+      recall: "relevance",
+      description: "",
+      content: "",
+    });
   }
 
   function startEdit(entry: MemoryEntry) {
@@ -231,7 +262,8 @@ export default function MemoryPage() {
     setEditor({
       mode: "edit",
       name: entry.name,
-      type: entry.type,
+      category: entry.category,
+      project: entry.project,
       recall: tierOf(entry),
       description: entry.description,
       content: entry.content,
@@ -240,12 +272,13 @@ export default function MemoryPage() {
 
   async function saveEntry(entry: {
     name: string;
-    type: string;
+    category: string;
+    project: string;
     recall: RecallTier;
     description: string;
     content: string;
   }) {
-    return api.post("/api/memory", { ...entry, workspace });
+    return api.post("/api/memory", entry);
   }
 
   async function submitEditor() {
@@ -258,8 +291,8 @@ export default function MemoryPage() {
     setSaving(true);
     setEditorError(null);
     try {
-      await saveEntry({ ...editor, name });
-      await refresh();
+      await saveEntry({ ...editor, name, project: editor.project.trim() });
+      await Promise.all([refresh(), refreshProjects()]);
       setEditor(null);
       setSelectedName(name);
     } catch (err) {
@@ -274,7 +307,24 @@ export default function MemoryPage() {
     setMemory((prev) => prev.map((e) => (e.name === name ? { ...e, recall } : e)));
     if (recall === "always") setCandidates((prev) => prev.filter((c) => c.name !== name));
     try {
-      await api.post("/api/memory/recall", { name, recall, workspace });
+      await api.post("/api/memory/update", { names: [name], recall });
+    } catch {
+      setMemory(previous);
+    }
+  }
+
+  async function updateEntry(name: string, change: { category?: string; project?: string }) {
+    const previous = memory;
+    setMemory((prev) => prev.map((e) => (e.name === name ? { ...e, ...change } : e)));
+    try {
+      await api.post("/api/memory/update", { names: [name], ...change });
+      if (change.project !== undefined) {
+        await refreshProjects();
+        if (project !== ALL_PROJECTS && change.project !== project) {
+          setMemory((prev) => prev.filter((e) => e.name !== name));
+          setSelectedName(null);
+        }
+      }
     } catch {
       setMemory(previous);
     }
@@ -287,7 +337,8 @@ export default function MemoryPage() {
     try {
       await saveEntry({
         name: source.name,
-        type: source.type,
+        category: source.category,
+        project: source.project,
         recall: tierOf(source),
         description: source.description,
         content,
@@ -317,9 +368,10 @@ export default function MemoryPage() {
     const name = pendingDelete;
     setPendingDelete(null);
     try {
-      await api.delete(`/api/memory/${encodeURIComponent(name)}?workspace=${encodeURIComponent(workspace)}`);
+      await api.delete(`/api/memory/${encodeURIComponent(name)}`);
       setMemory((prev) => prev.filter((e) => e.name !== name));
       setSelectedName((prev) => (prev === name ? null : prev));
+      refreshProjects().catch(() => undefined);
     } catch {
       // no-op — entry stays in the list if the delete failed
     }
@@ -328,16 +380,16 @@ export default function MemoryPage() {
   function exportMemory() {
     const payload = {
       format: "continuum-memory-export",
-      version: "1",
+      version: "2",
       exported_at: new Date().toISOString(),
-      workspace,
+      project,
       memories: memory,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `continuum-memory-${workspace}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `continuum-memory-${project === ALL_PROJECTS ? "all" : project || "global"}-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -354,7 +406,7 @@ export default function MemoryPage() {
         throw new Error("Expected a JSON array of memories, or an object with a 'memories' array.");
       }
       const data = await api.post<{ imported: number; skipped?: unknown[] }>(
-        `/api/memory/import?workspace=${encodeURIComponent(workspace)}`,
+        `/api/memory/import?project=${encodeURIComponent(defaultProject)}`,
         { memories }
       );
       const skippedCount = data.skipped?.length ?? 0;
@@ -362,7 +414,7 @@ export default function MemoryPage() {
         `Imported ${data.imported} entr${data.imported === 1 ? "y" : "ies"}.` +
           (skippedCount ? ` Skipped ${skippedCount}.` : "")
       );
-      await refresh();
+      await Promise.all([refresh(), refreshProjects()]);
     } catch (err) {
       setImportMessage(`Error: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -375,7 +427,7 @@ export default function MemoryPage() {
     <>
       <Page
         title="Memory"
-        description={`${loading ? "Loading…" : `${memory.length} entr${memory.length === 1 ? "y" : "ies"}`} in "${workspace}"`}
+        description={`${loading ? "Loading…" : `${memory.length} entr${memory.length === 1 ? "y" : "ies"}`} · ${projectLabel(project)}`}
         icon={Database}
         fill
         bleed
@@ -391,6 +443,19 @@ export default function MemoryPage() {
                 <Command className="size-2.5" />K
               </kbd>
             </button>
+            <Select value={categoryFilter} onValueChange={(v) => v && setCategoryFilter(v)}>
+              <SelectTrigger className="h-8 w-36 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All categories</SelectItem>
+                {CATEGORIES.filter((c) => categoryCounts.has(c)).map((c) => (
+                  <SelectItem key={c} value={c}>
+                    {c} ({categoryCounts.get(c)})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <div className="relative hidden sm:block">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
               <Input
@@ -509,7 +574,7 @@ export default function MemoryPage() {
                   <Inbox className="size-5" />
                 </div>
                 <p className="text-muted-foreground text-sm">
-                  No memory entries in &quot;{workspace}&quot; yet. Write one by hand, connect an AI client with
+                  No memory entries in {projectLabel(project)} yet. Write one by hand, connect an AI client with
                   your MCP token, or{" "}
                   <Link to="/dashboard/settings" className="text-foreground underline underline-offset-2">
                     manage tokens in Settings
@@ -544,7 +609,7 @@ export default function MemoryPage() {
                           isActive ? "bg-accent" : "hover:bg-accent/50"
                         }`}
                       >
-                        <span className="absolute left-0 top-0 bottom-0 w-0.5" style={typeDot(e.type)} />
+                        <span className="absolute left-0 top-0 bottom-0 w-0.5" style={categoryDot(e.category)} />
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium text-sm truncate">{e.name}</span>
                           <div className="flex items-center gap-1 shrink-0">
@@ -557,9 +622,14 @@ export default function MemoryPage() {
                                 {RECALL_LABELS[tierOf(e)]}
                               </Badge>
                             )}
+                            {showProject && (
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-mono">
+                                {projectLabel(e.project)}
+                              </Badge>
+                            )}
                             <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1">
-                              <span className="size-1.5 rounded-full" style={typeDot(e.type)} />
-                              {e.type}
+                              <span className="size-1.5 rounded-full" style={categoryDot(e.category)} />
+                              {e.category}
                             </Badge>
                           </div>
                         </div>
@@ -607,8 +677,11 @@ export default function MemoryPage() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <h2 className="text-lg font-semibold">{selected.name}</h2>
                             <Badge variant="secondary" className="gap-1">
-                              <span className="size-1.5 rounded-full" style={typeDot(selected.type)} />
-                              {selected.type}
+                              <span className="size-1.5 rounded-full" style={categoryDot(selected.category)} />
+                              {selected.category}
+                            </Badge>
+                            <Badge variant="outline" className="font-mono">
+                              {projectLabel(selected.project)}
                             </Badge>
                             {tierOf(selected) === "always" && (
                               <Badge className="gap-1">
@@ -656,6 +729,45 @@ export default function MemoryPage() {
                             </SelectContent>
                           </Select>
                           <span className="hidden sm:inline">{RECALL_HINTS[tierOf(selected)]}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span>Category</span>
+                          <Select
+                            value={selected.category}
+                            onValueChange={(v) => v && updateEntry(selected.name, { category: v })}
+                          >
+                            <SelectTrigger className="h-7 w-32 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {CATEGORIES.map((c) => (
+                                <SelectItem key={c} value={c}>
+                                  {c}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span>Project</span>
+                          <Select
+                            value={selected.project || "__global__"}
+                            onValueChange={(v) =>
+                              v && updateEntry(selected.name, { project: v === "__global__" ? GLOBAL : v })
+                            }
+                          >
+                            <SelectTrigger className="h-7 w-36 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__global__">Global</SelectItem>
+                              {projects.map((p) => (
+                                <SelectItem key={p.project} value={p.project}>
+                                  {p.project}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </div>
                       </div>
 
@@ -775,7 +887,7 @@ export default function MemoryPage() {
         <DialogContent className="top-[20%] translate-y-0 gap-0 p-0 sm:max-w-xl">
           <DialogHeader className="sr-only">
             <DialogTitle>Jump to a memory</DialogTitle>
-            <DialogDescription>Search across every entry in this workspace.</DialogDescription>
+            <DialogDescription>Search across every entry in this view.</DialogDescription>
           </DialogHeader>
           <Input
             autoFocus
@@ -820,7 +932,7 @@ export default function MemoryPage() {
                     i === switcherIndex ? "bg-accent" : ""
                   }`}
                 >
-                  <span className="size-1.5 shrink-0 rounded-full" style={typeDot(e.type)} />
+                  <span className="size-1.5 shrink-0 rounded-full" style={categoryDot(e.category)} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs font-medium">{e.name}</span>
                     <span className="block truncate text-[11px] text-muted-foreground">{e.description}</span>
@@ -859,21 +971,22 @@ export default function MemoryPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="memory-type" className="text-xs">
-                    Type
-                  </Label>
-                  <Input
-                    id="memory-type"
-                    list="memory-types"
-                    value={editor.type}
-                    onChange={(e) => setEditor({ ...editor, type: e.target.value })}
-                    className="h-8 text-xs"
-                  />
-                  <datalist id="memory-types">
-                    {[...new Set([...COMMON_TYPES, ...memory.map((e) => e.type)])].map((t) => (
-                      <option key={t} value={t} />
-                    ))}
-                  </datalist>
+                  <Label className="text-xs">Category</Label>
+                  <Select
+                    value={editor.category}
+                    onValueChange={(v) => v && setEditor({ ...editor, category: v })}
+                  >
+                    <SelectTrigger className="h-8 w-full text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {CATEGORIES.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {c}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-xs">Recall</Label>
@@ -893,6 +1006,25 @@ export default function MemoryPage() {
                     </SelectContent>
                   </Select>
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="memory-project" className="text-xs">
+                  Project
+                </Label>
+                <Input
+                  id="memory-project"
+                  list="memory-projects"
+                  value={editor.project}
+                  onChange={(e) => setEditor({ ...editor, project: e.target.value })}
+                  placeholder="Empty = global (applies in every project)"
+                  className="h-8 font-mono text-xs"
+                />
+                <datalist id="memory-projects">
+                  {projects.map((p) => (
+                    <option key={p.project} value={p.project} />
+                  ))}
+                </datalist>
               </div>
 
               <div className="space-y-1.5">

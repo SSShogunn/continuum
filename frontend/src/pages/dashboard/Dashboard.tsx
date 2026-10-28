@@ -41,8 +41,8 @@ interface Stats {
 
 interface MemoryStats {
   total_entries: number;
-  by_type: { type: string; count: number }[];
-  by_workspace: { workspace: string; count: number }[];
+  by_category: { category: string; count: number }[];
+  by_project: { project: string; count: number }[];
   created_per_day: { day: string; count: number }[];
 }
 
@@ -378,10 +378,10 @@ export default function StatsPage() {
                     <>
                       <div className="h-40">
                         <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={memoryStats.by_type} layout="vertical" margin={{ left: 24 }}>
+                          <BarChart data={memoryStats.by_category} layout="vertical" margin={{ left: 24 }}>
                             <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
                             <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                            <YAxis type="category" dataKey="type" tick={{ fontSize: 11 }} width={100} />
+                            <YAxis type="category" dataKey="category" tick={{ fontSize: 11 }} width={100} />
                             <Tooltip
                               contentStyle={TOOLTIP_CONTENT_STYLE}
                               itemStyle={TOOLTIP_ITEM_STYLE}
@@ -391,12 +391,12 @@ export default function StatsPage() {
                           </BarChart>
                         </ResponsiveContainer>
                       </div>
-                      {memoryStats.by_workspace.length > 1 && (
+                      {memoryStats.by_project.length > 1 && (
                         <div className="pt-2 border-t space-y-1.5">
-                          <p className="text-xs text-muted-foreground">By workspace</p>
-                          {memoryStats.by_workspace.map((w) => (
-                            <div key={w.workspace} className="flex items-center justify-between text-xs">
-                              <span className="font-mono">{w.workspace}</span>
+                          <p className="text-xs text-muted-foreground">By project</p>
+                          {memoryStats.by_project.map((w) => (
+                            <div key={w.project || "global"} className="flex items-center justify-between text-xs">
+                              <span className="font-mono">{w.project || "global"}</span>
                               <span className="text-muted-foreground">{w.count}</span>
                             </div>
                           ))}

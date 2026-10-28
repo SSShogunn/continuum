@@ -2,12 +2,12 @@ import { Outlet } from "react-router-dom";
 import { DashboardSidebar } from "@/components/dashboard-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { WorkspaceProvider } from "@/lib/workspace-context";
+import { ProjectProvider } from "@/lib/project-context";
 import { OnboardingProvider } from "@/lib/onboarding-context";
 
 export default function DashboardLayout() {
   return (
-    <WorkspaceProvider>
+    <ProjectProvider>
       <OnboardingProvider>
         <TooltipProvider>
           <SidebarProvider>
@@ -18,6 +18,6 @@ export default function DashboardLayout() {
           </SidebarProvider>
         </TooltipProvider>
       </OnboardingProvider>
-    </WorkspaceProvider>
+    </ProjectProvider>
   );
 }

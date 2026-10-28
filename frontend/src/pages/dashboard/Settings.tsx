@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Monitor, Moon, Sun, Settings as SettingsIcon } from "lucide-react";
 import { useTheme } from "@/lib/theme-context";
-import { useWorkspace } from "@/lib/workspace-context";
+import { ALL_PROJECTS, GLOBAL, projectLabel, useProject } from "@/lib/project-context";
 import { useApiClient } from "@/lib/api-client";
 import { maskSecret } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -36,7 +36,7 @@ const THEME_OPTIONS = [
 
 function PreferencesTab() {
   const { theme, setTheme } = useTheme();
-  const { workspace, workspaces, setWorkspace } = useWorkspace();
+  const { projects, globalCount } = useProject();
 
   return (
     <div className="grid gap-4 mt-4 sm:grid-cols-2">
@@ -62,22 +62,30 @@ function PreferencesTab() {
 
       <Card>
         <CardContent className="space-y-3">
-          <h3 className="text-sm font-medium">Default workspace</h3>
+          <h3 className="text-sm font-medium">Projects</h3>
           <p className="text-muted-foreground text-xs">
-            The workspace selected here is remembered across sessions.
+            Created automatically from the git repo the hooks run in. Global memories ({globalCount})
+            apply in every project.
           </p>
-          <div className="flex flex-wrap gap-2">
-            {workspaces.map((ws) => (
-              <Button
-                key={ws}
-                variant={workspace === ws ? "default" : "outline"}
-                size="sm"
-                onClick={() => setWorkspace(ws)}
-              >
-                {ws}
-              </Button>
-            ))}
-          </div>
+          {projects.length === 0 ? (
+            <p className="text-muted-foreground text-xs">No projects yet.</p>
+          ) : (
+            <ul className="space-y-2">
+              {projects.map((p) => (
+                <li key={p.project} className="text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-medium">{p.project}</span>
+                    <span className="text-muted-foreground">{p.memories} memories</span>
+                  </div>
+                  {[...(p.remotes ?? []), ...(p.paths ?? [])].map((where) => (
+                    <p key={where} className="truncate font-mono text-[11px] text-muted-foreground">
+                      {where}
+                    </p>
+                  ))}
+                </li>
+              ))}
+            </ul>
+          )}
         </CardContent>
       </Card>
     </div>
@@ -215,23 +223,23 @@ function TokensTab() {
 
 function DangerZoneTab() {
   const api = useApiClient();
-  const { workspace, workspaces, setWorkspace, setWorkspaces } = useWorkspace();
+  const { project, setProject, refreshProjects } = useProject();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isDefault = workspace === "default";
+  const deletable = project !== ALL_PROJECTS && project !== GLOBAL;
 
-  async function deleteWorkspace() {
+  async function deleteProject() {
     setDeleting(true);
     setError(null);
     try {
-      await api.post("/api/memory/delete-workspace", { workspace });
+      await api.post("/api/memory/delete-project", { project });
       setConfirmOpen(false);
       setConfirmText("");
-      setWorkspace("default");
-      setWorkspaces(workspaces.filter((w) => w !== workspace));
+      setProject(ALL_PROJECTS);
+      await refreshProjects();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -243,14 +251,13 @@ function DangerZoneTab() {
     <div className="space-y-6 mt-4">
       <Card className="border-destructive/40">
         <CardContent className="space-y-3">
-          <h3 className="text-sm font-medium">Delete workspace</h3>
+          <h3 className="text-sm font-medium">Delete project</h3>
           <p className="text-muted-foreground text-xs">
-            Permanently deletes every memory entry and knowledge-graph fact in the{" "}
-            <span className="text-foreground">&quot;{workspace}&quot;</span> workspace. This cannot
-            be undone. The default workspace cannot be deleted.
+            Permanently deletes every memory entry and knowledge-graph fact in the project selected
+            in the sidebar. Global memories are never touched. This cannot be undone.
           </p>
-          <Button variant="destructive" disabled={isDefault} onClick={() => setConfirmOpen(true)}>
-            Delete &quot;{workspace}&quot;
+          <Button variant="destructive" disabled={!deletable} onClick={() => setConfirmOpen(true)}>
+            {deletable ? <>Delete &quot;{project}&quot;</> : `Select a project to delete (now: ${projectLabel(project)})`}
           </Button>
         </CardContent>
       </Card>
@@ -260,22 +267,22 @@ function DangerZoneTab() {
       <Dialog open={confirmOpen} onOpenChange={(open) => { setConfirmOpen(open); if (!open) setConfirmText(""); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Delete workspace?</DialogTitle>
+            <DialogTitle>Delete project?</DialogTitle>
             <DialogDescription>
-              Type <span className="font-mono text-foreground">{workspace}</span> to confirm. This
-              permanently deletes all memories and graph data in this workspace.
+              Type <span className="font-mono text-foreground">{project}</span> to confirm. This
+              permanently deletes all memories and graph data in this project.
             </DialogDescription>
           </DialogHeader>
-          <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} placeholder={workspace} />
+          <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} placeholder={project} />
           {error && <p className="text-destructive text-xs font-mono">{error}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmOpen(false)}>Cancel</Button>
             <Button
               variant="destructive"
-              disabled={confirmText !== workspace || deleting}
-              onClick={deleteWorkspace}
+              disabled={confirmText !== project || deleting}
+              onClick={deleteProject}
             >
-              {deleting ? "Deleting…" : "Delete workspace"}
+              {deleting ? "Deleting…" : "Delete project"}
             </Button>
           </DialogFooter>
         </DialogContent>

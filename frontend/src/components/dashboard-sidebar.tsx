@@ -36,7 +36,7 @@ import {
   SidebarRail,
   SidebarSeparator,
 } from "@/components/ui/sidebar";
-import { WorkspaceSwitcher } from "@/components/workspace-switcher";
+import { ProjectSwitcher } from "@/components/project-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ContinuumMark } from "@/components/continuum-mark";
 import { useOnboarding } from "@/lib/onboarding-context";
@@ -85,7 +85,7 @@ export function DashboardSidebar() {
           <span className="text-foreground group-data-[collapsible=icon]:hidden">Continuum</span>
         </Link>
         <div className="group-data-[collapsible=icon]:hidden">
-          <WorkspaceSwitcher />
+          <ProjectSwitcher />
         </div>
       </SidebarHeader>
 

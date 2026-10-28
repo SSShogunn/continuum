@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useSession, useUser } from "@clerk/react";
+import { useClerk, useSession, useUser } from "@clerk/react";
+import { useApiClient } from "@/lib/api-client";
 import { UserRound } from "lucide-react";
 import { relativeTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -587,6 +588,8 @@ function ActiveDevices({ user }: { user: UserResource }) {
 
 export function DeleteAccountCard() {
   const { user } = useUser();
+  const { signOut } = useClerk();
+  const api = useApiClient();
   const [open, setOpen] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -599,10 +602,11 @@ export function DeleteAccountCard() {
     setBusy(true);
     setError(null);
     try {
-      await user.delete();
-      window.location.href = "/";
+      await api.post("/api/account/purge-data");
+      await api.post("/api/account/delete-identity");
+      await signOut({ redirectUrl: "/" });
     } catch (e) {
-      setError(clerkError(e));
+      setError(e instanceof Error ? e.message : clerkError(e));
       setBusy(false);
     }
   }
@@ -612,7 +616,7 @@ export function DeleteAccountCard() {
       <CardContent className="space-y-3">
         <h3 className="text-sm font-medium">Delete account</h3>
         <p className="text-muted-foreground text-xs">
-          Permanently deletes your Continuum account, every workspace you own, and all memories in
+          Permanently deletes your Continuum account, every project, and all memories in
           them. This cannot be undone.
         </p>
         <Button variant="destructive" disabled={!user} onClick={() => setOpen(true)}>
@@ -634,7 +638,7 @@ export function DeleteAccountCard() {
               <DialogTitle>Delete your account?</DialogTitle>
               <DialogDescription>
                 Type <span className="font-mono text-foreground">{email}</span> to confirm. Every
-                memory, workspace, and API token tied to this account is destroyed permanently.
+                memory, project, and API token tied to this account is destroyed permanently.
               </DialogDescription>
             </DialogHeader>
             <Input
