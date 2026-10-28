@@ -6,32 +6,44 @@ from app.deps import get_current_user
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
+ALL_PROJECTS = "__all__"
+
 
 class ImportRequest(BaseModel):
     memories: list[dict]
 
 
-class RecallRequest(BaseModel):
-    name: str
-    recall: str
-    workspace: str = "default"
+class UpdateRequest(BaseModel):
+    names: list[str]
+    recall: str | None = None
+    category: str | None = None
+    project: str | None = None
 
 
 class SaveRequest(BaseModel):
     name: str
-    type: str = "note"
+    category: str = "fact"
     description: str = ""
     content: str
-    recall: str = "relevance"
-    workspace: str = "default"
+    recall: str | None = None
+    project: str = ""
 
 
 @router.get("")
-async def get_memory(workspace: str = "default", user: dict = Depends(get_current_user)):
+async def get_memory(project: str = ALL_PROJECTS, user: dict = Depends(get_current_user)):
     return await core_client.get(
         "/internal/memory",
         "Failed to fetch memory from core",
-        params={"clerk_id": user["sub"], "workspace": workspace},
+        params={"clerk_id": user["sub"], "project": project},
+    )
+
+
+@router.get("/projects")
+async def get_projects(user: dict = Depends(get_current_user)):
+    return await core_client.get(
+        "/internal/projects",
+        "Failed to fetch projects from core",
+        params={"clerk_id": user["sub"]},
     )
 
 
@@ -45,20 +57,20 @@ async def get_memory_stats(user: dict = Depends(get_current_user)):
 
 
 @router.get("/graph/stats")
-async def get_graph_stats(workspace: str = "default", user: dict = Depends(get_current_user)):
+async def get_graph_stats(project: str = ALL_PROJECTS, user: dict = Depends(get_current_user)):
     return await core_client.get(
         "/internal/graph/stats",
         "Failed to fetch graph stats from core",
-        params={"clerk_id": user["sub"], "workspace": workspace},
+        params={"clerk_id": user["sub"], "project": project},
     )
 
 
 @router.get("/graph")
-async def get_graph(workspace: str = "default", user: dict = Depends(get_current_user)):
+async def get_graph(project: str = ALL_PROJECTS, user: dict = Depends(get_current_user)):
     return await core_client.get(
         "/internal/graph",
         "Failed to fetch graph from core",
-        params={"clerk_id": user["sub"], "workspace": workspace},
+        params={"clerk_id": user["sub"], "project": project},
     )
 
 
@@ -74,39 +86,33 @@ async def save_memory(body: SaveRequest, user: dict = Depends(get_current_user))
 
 
 @router.get("/review")
-async def get_review_candidates(workspace: str = "default", user: dict = Depends(get_current_user)):
+async def get_review_candidates(project: str = ALL_PROJECTS, user: dict = Depends(get_current_user)):
     return await core_client.get(
         "/internal/memory/review",
         "Failed to fetch review candidates from core",
-        params={"clerk_id": user["sub"], "workspace": workspace},
+        params={"clerk_id": user["sub"], "project": project},
         timeout=15.0,
     )
 
 
-@router.post("/recall")
-async def set_recall(body: RecallRequest, user: dict = Depends(get_current_user)):
+@router.post("/update")
+async def update_memory(body: UpdateRequest, user: dict = Depends(get_current_user)):
     return await core_client.post(
-        "/internal/memory/recall",
-        "Failed to update recall tier",
-        json={
-            "clerk_id": user["sub"],
-            "workspace": body.workspace,
-            "name": body.name,
-            "recall": body.recall,
-        },
+        "/internal/memory/update",
+        "Failed to update memory",
+        json={**body.model_dump(exclude_none=True), "clerk_id": user["sub"]},
+        timeout=30.0,
         passthrough_status=True,
     )
 
 
 @router.post("/import")
-async def import_memory(
-    body: ImportRequest, workspace: str = "default", user: dict = Depends(get_current_user)
-):
+async def import_memory(body: ImportRequest, project: str = "", user: dict = Depends(get_current_user)):
     return await core_client.post(
         "/internal/memory/import",
         "Failed to import memory",
-        json={"clerk_id": user["sub"], "workspace": workspace, "memories": body.memories},
-        timeout=30.0,
+        json={"clerk_id": user["sub"], "project": project, "memories": body.memories},
+        timeout=60.0,
     )
 
 
@@ -120,11 +126,11 @@ async def generate_prompt(body: dict, user: dict = Depends(get_current_user)):
     )
 
 
-@router.post("/delete-workspace")
-async def delete_workspace(body: dict, user: dict = Depends(get_current_user)):
+@router.post("/delete-project")
+async def delete_project(body: dict, user: dict = Depends(get_current_user)):
     return await core_client.post(
-        "/internal/memory/delete-workspace",
-        "Failed to delete workspace",
+        "/internal/project/delete",
+        "Failed to delete project",
         json={**body, "clerk_id": user["sub"]},
         timeout=15.0,
         passthrough_status=True,
@@ -132,11 +138,9 @@ async def delete_workspace(body: dict, user: dict = Depends(get_current_user)):
 
 
 @router.delete("/{name}")
-async def delete_memory(
-    name: str, workspace: str = "default", user: dict = Depends(get_current_user)
-):
+async def delete_memory(name: str, user: dict = Depends(get_current_user)):
     return await core_client.post(
         "/internal/memory/delete",
         "Failed to delete memory",
-        json={"clerk_id": user["sub"], "workspace": workspace, "name": name},
+        json={"clerk_id": user["sub"], "name": name},
     )
