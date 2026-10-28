@@ -57,18 +57,22 @@ blob meant to be dropped straight into the host's context.
 
 Retrieval details:
 
+- **Scope.** Every memory is global (`project = ''`) or belongs to one project. A hook call
+  searches global plus the project resolved from its folder. Other projects contribute only
+  semantic hits above `CONTINUUM_HOOK_CROSS_PROJECT_FLOOR` (default 0.82, at most
+  `CONTINUUM_HOOK_CROSS_PROJECT_LIMIT`), labelled "(from project …)". Standing rules come only from
+  global and the current project.
 - **Embedded once.** The query is embedded a single time and reused for the gate and for every
-  owner's memory and fact search (the MCP `memory_search` tool does the same
-  across workspaces).
-- **Gate.** A workspace is searched only if its best memory or fact clears
+  memory and fact search.
+- **Gate.** The current scope is searched only if its best memory or fact clears
   `CONTINUUM_HOOK_RELEVANCE_GATE` (default 0.72). bge-small scores even unrelated text around
   0.65–0.70, so vague prompts ("write a commit message") inject nothing.
 - **Relative floor.** Past the gate, each semantic hit must sit within `CONTINUUM_HOOK_ITEM_MARGIN`
-  (default 0.05) of the best match of its kind (memories and facts separately, across
-  workspaces) and above `CONTINUUM_HOOK_ITEM_FLOOR` (default 0.55). Only the tight cluster around
+  (default 0.05) of the best match of its kind (memories and facts separately) and above
+  `CONTINUUM_HOOK_ITEM_FLOOR` (default 0.55). Only the tight cluster around
   the best match rides along. Lexical hits are exact-term matches and are kept.
-- **Ranked across workspaces.** Results from the project workspace and `default` are deduped and
-  ranked together (memories: `top_k`, facts: `CONTINUUM_HOOK_FACT_LIMIT`), not concatenated.
+- **Ranked together.** Global, project and cross-project results are deduped and ranked together
+  (memories: `top_k`, facts: `CONTINUUM_HOOK_FACT_LIMIT`), not concatenated.
 - **Short prompts** (under `CONTINUUM_HOOK_QUERY_EXPAND_CHARS`, usually deictic — "do the same for
   the other one") get the last 6 transcript turns folded into the query.
 - **Link fan-out:** matches fan out one hop along hand-curated `[[wikilinks]]`
@@ -79,7 +83,7 @@ account and session (`CONTINUUM_HOOK_SESSION_TTL_SECONDS`, default 24h), the dig
 rules last sent and the memories/facts already surfaced:
 
 - `SessionStart` (startup, resume, clear, compact) calls `/hook/context` with
-  `event: "session_start"`: it returns the workspace note and standing rules, and resets the
+  `event: "session_start"`: it returns the project note and standing rules, and resets the
   session's record — compaction or `/clear` removed earlier injections from the model's view.
 - Each prompt then gets standing rules only if they changed mid-session (marked "updated"), and
   only memories/facts this session hasn't been shown.
@@ -112,14 +116,16 @@ is discarded rather than written. It also adds events introduced after an instal
 PreCompact) to `settings.json`, reusing the command the install already registered, so existing
 installs don't need a reinstall. Disable with `touch ~/.continuum/no-auto-update`.
 
-Project-scoping stays out of the hook script by design — it's a dumb lookup, not a second place
-that guesses what project it's in. The model owns that decision: per `core-mcp/app/server.py`'s
-`_INSTRUCTIONS`, whenever it settles on a workspace for the current directory, it read-modify-writes
-`~/.continuum/workspace-map.json` (`{cwd: workspace}`). The hook reads `cwd` off its own stdin and
-looks it up there; no entry means it omits `workspace` and the server falls back to `default`.
-`/hook/context` always queries the resolved workspace *and* `default`, merged, so project-scoped
-work never hides cross-project facts. Net effect: the first message in a new project is unscoped;
-every message after the model acts once is scoped automatically.
+Projects are resolved on the server from what the hook sends. The hook walks up from Claude
+Code's `cwd` to the enclosing git repo (a `.git` directory, or a `.git` file for worktrees and
+submodules, following `commondir` to the main repo's config) and sends `repo_root` plus the
+`origin` remote URL (else the first remote). The server normalises the remote
+(`git@github.com:me/app.git` and `https://github.com/me/app` are the same) and looks it up in the
+`project` table, then falls back to the repo path; an unknown repo becomes a new project named
+after it, with a numeric suffix if another repo already has that name. Remotes and paths are
+recorded as seen, so a repo cloned on Linux and on Windows resolves to the same project. Outside
+any repo nothing is sent and only global memory is used. `CONTINUUM_PROJECT=<slug>` in the
+environment overrides detection (`-` forces global).
 
 ## Session capture
 
@@ -132,12 +138,16 @@ preferences, standing rules, project state) and saves them directly.
   session's last successful capture (offset in `~/.continuum/capture-state/`). Long sessions are
   captured piece by piece instead of only their last 40k chars. Injected text (`isMeta`,
   `<command-…>`/`<system-reminder>` wrappers) is skipped so the extractor isn't fed its own memories.
+- **Scoped per fact.** The extractor marks each candidate `global` (true in every project) or
+  `project` (about this repo) and gives it a category. With no project detected, project facts
+  are dropped rather than filed as global. Capture never creates an always-on rule: a new rule is
+  saved at the relevance tier for you to promote, and an existing entry keeps its tier.
 - **Merges instead of overwriting.** The extractor sees the existing entries most related to the
-  transcript *with their content* (project workspace and `default`), and is asked for complete
+  transcript *with their content* (global and the current project), and is asked for complete
   updated content when it reuses a name. A rewrite is accepted only if the model saw the entry and
   the result is at least `CONTINUUM_CAPTURE_MIN_REWRITE_RATIO` of the old size; otherwise only
-  new lines are appended. An entry named in `default` is updated there, not duplicated into the
-  project.
+  new lines are appended. Names are unique per account; an existing entry is updated where it
+  lives, and a name already taken by another project gets a project suffix instead.
 - **Near-duplicates.** A new entry within `CONTINUUM_CAPTURE_DEDUP_SIMILARITY` cosine of an existing
   one is merged into it (new lines appended) instead of competing with it on every search.
 - **Unchanged saves are free.** `memory_save` with identical content skips re-embedding and the

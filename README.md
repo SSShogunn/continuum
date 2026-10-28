@@ -39,8 +39,12 @@ Prefer to run your own instance? See [Self-hosting](#self-hosting).
 
 ## What it does
 
-- **Persistent memory** — save, search, list, append and delete entries, scoped per
-  user and per project **workspace** (every workspace is searched together with `default`).
+- **Persistent memory** — save, search, list, append and delete entries. Every entry is either
+  **global** (holds in every project: identity, preferences, rules, machines) or belongs to one
+  **project**, and carries a **category** (rule, preference, decision, fact, howto, incident,
+  environment, person, reference).
+- **Automatic projects** — the hooks detect the git repo you're in (remote URL first, then the
+  repo folder), so the same repo is one project on every machine. No mapping to maintain.
 - **Recall tiers** — `always` (standing rules, injected every message), `relevance` (surfaced on
   semantic match), `manual` (explicit lookup only).
 - **Knowledge graph** — every saved memory is extracted in the background into entities and
@@ -61,10 +65,10 @@ Full breakdown of how the memory pipeline and hooks work: [docs/architecture.md]
 
 | Tool | Description |
 |---|---|
-| `memory_save` | Save or overwrite an entry; pass only `append` to add a line, or only `recall` to move it between tiers (`always` / `relevance` / `manual`). |
-| `memory_search` | Semantic search over memories, plus matching knowledge-graph facts. |
+| `memory_save` | Save or overwrite an entry with a `project` (`""` = global) and `category`; omit `content` and pass `append`, `recall`, `category` or `project` to change an existing one. |
+| `memory_search` | Semantic search over a project plus global memories (or `all_projects`), with matching knowledge-graph facts. |
 | `memory_list` / `memory_delete` | List entries, delete one. |
-| `memory_list_workspaces` | List the account's workspaces. |
+| `memory_list_projects` | List the account's projects. |
 
 Web search, page fetching and screenshots are left to the client's built-in tools. Export,
 import and archiving live in the dashboard.
