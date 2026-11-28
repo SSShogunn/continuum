@@ -4,7 +4,7 @@ from arq import cron
 
 from .infra import db, pg
 from .infra import redis as redis_infra
-from .memory import capture, kg
+from .memory import capture, embeddings, kg
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -32,6 +32,7 @@ async def prune_request_logs_job(ctx) -> None:
 async def startup(ctx) -> None:
     await pg.start()
     await redis_infra.start()
+    await embeddings.warm()
     logger.info("Worker started")
 
 

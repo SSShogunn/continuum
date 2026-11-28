@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from . import auth
 from .infra import db, pg
 from .infra import redis as redis_infra
-from .memory import kg, memory, projects, prompt, search, taxonomy
+from .memory import embeddings, kg, memory, projects, prompt, search, taxonomy
 from .memory.embeddings import embed
 from .memory.hook_session import HookSession
 import httpx
@@ -102,6 +102,7 @@ async def lifespan(server: "FastMCP"):
     await redis_infra.start()
     await db.start()
     await memory.start()
+    await embeddings.warm()
     await auth.refresh_revoked_jtis()
     poll_task = asyncio.create_task(_poll_revoked_jtis())
     hook_version_task = asyncio.create_task(_poll_latest_hook_version())
