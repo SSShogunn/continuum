@@ -1,18 +1,8 @@
 import { useEffect, useRef, type RefObject } from "react";
-import {
-  forceCollide,
-  forceLink,
-  forceManyBody,
-  forceSimulation,
-  forceX,
-  forceY,
-  type Simulation,
-  type SimulationLinkDatum,
-  type SimulationNodeDatum,
-} from "d3-force";
 import { select } from "d3-selection";
 import { zoom as d3Zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import { entityColor } from "./entity-palette";
+import type { LayoutRequest, LayoutResponse } from "./layout.worker";
 
 export interface GraphNodeInput {
   id: string;
@@ -35,8 +25,12 @@ export interface ForceGraphHandle {
   focusNode(id: string): void;
 }
 
-interface SimNode extends SimulationNodeDatum {
+interface SimNode {
   id: string;
+  x?: number;
+  y?: number;
+  fx?: number | null;
+  fy?: number | null;
   label: string;
   type: string;
   degree: number;
@@ -44,9 +38,11 @@ interface SimNode extends SimulationNodeDatum {
   pinned: boolean;
 }
 
-interface SimEdge extends SimulationLinkDatum<SimNode> {
+interface SimEdge {
   id: string;
   predicate: string;
+  source: SimNode;
+  target: SimNode;
 }
 
 type RGB = [number, number, number];
@@ -66,6 +62,8 @@ const MAX_SCALE = 6;
 const CURVATURE = 0.11;
 const LABEL_PX = 11;
 const EDGE_LABEL_PX = 9.5;
+const OUTLINE_MIN_SCALE = 0.35;
+const TAU = Math.PI * 2;
 
 function rgba(c: RGB, alpha: number) {
   return `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha})`;
@@ -146,7 +144,11 @@ export function ForceGraph({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const simRef = useRef<Simulation<SimNode, SimEdge> | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const generationRef = useRef(0);
+  const draggingRef = useRef<SimNode | null>(null);
+  const nodeIndexRef = useRef<Map<string, number>>(new Map());
+  const nodeByIdRef = useRef<Map<string, SimNode>>(new Map());
   const simNodesRef = useRef<SimNode[]>([]);
   const simEdgesRef = useRef<SimEdge[]>([]);
   const adjacencyRef = useRef<Map<string, Set<string>>>(new Map());
@@ -245,107 +247,177 @@ export function ForceGraph({
         return 1;
       }
 
-      // ── edges ──
-      ctx.lineCap = "round";
-      const focusedEdges: SimEdge[] = [];
-      for (const e of simEdges) {
-        const s = e.source as SimNode;
-        const d = e.target as SimNode;
-        if (s.x == null || d.x == null) continue;
+      const pad = 24 / k + 22;
+      const viewMinX = -t.x / k - pad;
+      const viewMinY = -t.y / k - pad;
+      const viewMaxX = (width - t.x) / k + pad;
+      const viewMaxY = (height - t.y) / k + pad;
+      function inView(x: number, y: number) {
+        return x >= viewMinX && x <= viewMaxX && y >= viewMinY && y <= viewMaxY;
+      }
 
-        const isFocused = focusId != null && (s.id === focusId || d.id === focusId);
-        if (isFocused) {
-          focusedEdges.push(e);
+      const showArrows = k > 0.6;
+      const linePaths = new Map<number, Path2D>();
+      const arrowPaths = new Map<number, Path2D>();
+      const focusLines = new Path2D();
+      const focusArrows = new Path2D();
+      const focusedEdges: SimEdge[] = [];
+
+      for (const e of simEdges) {
+        const s = e.source;
+        const d = e.target;
+        if (s.x == null || s.y == null || d.x == null || d.y == null) continue;
+        const cx = (s.x + d.x) / 2 - (d.y - s.y) * CURVATURE;
+        const cy = (s.y + d.y) / 2 + (d.x - s.x) * CURVATURE;
+        if (
+          Math.max(s.x, d.x, cx) < viewMinX ||
+          Math.min(s.x, d.x, cx) > viewMaxX ||
+          Math.max(s.y, d.y, cy) < viewMinY ||
+          Math.min(s.y, d.y, cy) > viewMaxY
+        ) {
           continue;
         }
+
+        if (focusId != null && (s.id === focusId || d.id === focusId)) {
+          focusedEdges.push(e);
+          focusLines.moveTo(s.x, s.y);
+          focusLines.quadraticCurveTo(cx, cy, d.x, d.y);
+          appendArrow(focusArrows, cx, cy, d, k);
+          continue;
+        }
+
         let alpha = 0.42;
         if (focusId) alpha = 0.05;
         else if (matched) alpha = matched.has(s.id) || matched.has(d.id) ? 0.42 : 0.06;
 
-        ctx.strokeStyle = rgba(palette.line, alpha * fade);
-        ctx.lineWidth = 1.1 / k;
-        ctx.beginPath();
-        const mx = (s.x + d.x!) / 2;
-        const my = (s.y! + d.y!) / 2;
-        const cx = mx - (d.y! - s.y!) * CURVATURE;
-        const cy = my + (d.x! - s.x!) * CURVATURE;
-        ctx.moveTo(s.x!, s.y!);
-        ctx.quadraticCurveTo(cx, cy, d.x!, d.y!);
-        ctx.stroke();
+        let line = linePaths.get(alpha);
+        if (!line) {
+          line = new Path2D();
+          linePaths.set(alpha, line);
+        }
+        line.moveTo(s.x, s.y);
+        line.quadraticCurveTo(cx, cy, d.x, d.y);
 
-        if (k > 0.6) drawArrow(ctx, cx, cy, d, palette, alpha * 1.3 * fade, k);
-      }
-
-      for (const e of focusedEdges) {
-        const s = e.source as SimNode;
-        const d = e.target as SimNode;
-        const mx = (s.x! + d.x!) / 2;
-        const my = (s.y! + d.y!) / 2;
-        const cx = mx - (d.y! - s.y!) * CURVATURE;
-        const cy = my + (d.x! - s.x!) * CURVATURE;
-
-        ctx.strokeStyle = rgba(palette.accent, 0.85);
-        ctx.lineWidth = 1.7 / k;
-        ctx.beginPath();
-        ctx.moveTo(s.x!, s.y!);
-        ctx.quadraticCurveTo(cx, cy, d.x!, d.y!);
-        ctx.stroke();
-        drawArrow(ctx, cx, cy, d, palette, 0.95, k, palette.accent);
-      }
-
-      // ── nodes ──
-      for (const n of simNodes) {
-        if (n.x == null) continue;
-        const alpha = nodeEmphasis(n.id) * fade;
-        const color = entityColor(n.type, mode);
-
-        ctx.globalAlpha = alpha;
-        ctx.beginPath();
-        ctx.arc(n.x, n.y!, n.r, 0, Math.PI * 2);
-        ctx.fillStyle = color;
-        ctx.fill();
-        ctx.lineWidth = 1.6 / k;
-        ctx.strokeStyle = rgba(palette.surface, 0.9);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-
-        if (n.id === selectedRef.current) {
-          // The ink-stamp impression: a struck ring plus its lighter halo,
-          // the same "stamped, not highlighted" language the auth cards use.
-          ctx.strokeStyle = rgba(palette.accent, 0.95);
-          ctx.lineWidth = 1.8 / k;
-          ctx.beginPath();
-          ctx.arc(n.x, n.y!, n.r + 5 / k + 2, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.strokeStyle = rgba(palette.accent, 0.32);
-          ctx.lineWidth = 1 / k;
-          ctx.beginPath();
-          ctx.arc(n.x, n.y!, n.r + 10 / k + 2, 0, Math.PI * 2);
-          ctx.stroke();
-        } else if (n.id === hoverRef.current) {
-          ctx.strokeStyle = rgba(palette.text, 0.7);
-          ctx.lineWidth = 1.4 / k;
-          ctx.beginPath();
-          ctx.arc(n.x, n.y!, n.r + 4 / k + 1.5, 0, Math.PI * 2);
-          ctx.stroke();
-        } else if (matched?.has(n.id)) {
-          ctx.strokeStyle = rgba(palette.accent, 0.75);
-          ctx.lineWidth = 1.4 / k;
-          ctx.beginPath();
-          ctx.arc(n.x, n.y!, n.r + 4 / k + 1.5, 0, Math.PI * 2);
-          ctx.stroke();
+        if (showArrows) {
+          let arrow = arrowPaths.get(alpha);
+          if (!arrow) {
+            arrow = new Path2D();
+            arrowPaths.set(alpha, arrow);
+          }
+          appendArrow(arrow, cx, cy, d, k);
         }
       }
 
-      // ── labels ──
-      const labelIds = new Set<string>();
+      ctx.lineCap = "round";
+      ctx.lineWidth = 1.1 / k;
+      for (const [alpha, path] of linePaths) {
+        ctx.strokeStyle = rgba(palette.line, alpha * fade);
+        ctx.stroke(path);
+      }
+      ctx.lineWidth = 1.3 / k;
+      for (const [alpha, path] of arrowPaths) {
+        ctx.strokeStyle = rgba(palette.line, Math.min(1, alpha * 1.3) * fade);
+        ctx.stroke(path);
+      }
+      if (focusedEdges.length > 0) {
+        ctx.strokeStyle = rgba(palette.accent, 0.85);
+        ctx.lineWidth = 1.7 / k;
+        ctx.stroke(focusLines);
+        ctx.strokeStyle = rgba(palette.accent, 0.95);
+        ctx.lineWidth = 1.3 / k;
+        ctx.stroke(focusArrows);
+      }
+
+      const nodeGroups = new Map<string, { color: string; alpha: number; path: Path2D }>();
+      const visibleNodes: SimNode[] = [];
+      for (const n of simNodes) {
+        if (n.x == null || n.y == null || !inView(n.x, n.y)) continue;
+        visibleNodes.push(n);
+        const alpha = nodeEmphasis(n.id);
+        const color = entityColor(n.type, mode);
+        const key = `${color}|${alpha}`;
+        let group = nodeGroups.get(key);
+        if (!group) {
+          group = { color, alpha, path: new Path2D() };
+          nodeGroups.set(key, group);
+        }
+        group.path.moveTo(n.x + n.r, n.y);
+        group.path.arc(n.x, n.y, n.r, 0, TAU);
+      }
+
+      const outline = k >= OUTLINE_MIN_SCALE;
+      ctx.lineWidth = 1.6 / k;
+      ctx.strokeStyle = rgba(palette.surface, 0.9);
+      for (const group of nodeGroups.values()) {
+        ctx.globalAlpha = group.alpha * fade;
+        ctx.fillStyle = group.color;
+        ctx.fill(group.path);
+        if (outline) ctx.stroke(group.path);
+      }
+      ctx.globalAlpha = 1;
+
+      if (matched && matched.size > 0) {
+        const rings = new Path2D();
+        for (const id of matched) {
+          const n = nodeByIdRef.current.get(id);
+          if (!n || n.x == null || n.y == null || !inView(n.x, n.y)) continue;
+          if (id === selectedRef.current || id === hoverRef.current) continue;
+          const r = n.r + 4 / k + 1.5;
+          rings.moveTo(n.x + r, n.y);
+          rings.arc(n.x, n.y, r, 0, TAU);
+        }
+        ctx.strokeStyle = rgba(palette.accent, 0.75);
+        ctx.lineWidth = 1.4 / k;
+        ctx.stroke(rings);
+      }
+
+      const hovered = hoverRef.current ? nodeByIdRef.current.get(hoverRef.current) : null;
+      if (hovered && hovered.id !== selectedRef.current && hovered.x != null && hovered.y != null) {
+        ctx.strokeStyle = rgba(palette.text, 0.7);
+        ctx.lineWidth = 1.4 / k;
+        ctx.beginPath();
+        ctx.arc(hovered.x, hovered.y, hovered.r + 4 / k + 1.5, 0, TAU);
+        ctx.stroke();
+      }
+
+      const selected = selectedRef.current ? nodeByIdRef.current.get(selectedRef.current) : null;
+      if (selected && selected.x != null && selected.y != null) {
+        ctx.strokeStyle = rgba(palette.accent, 0.95);
+        ctx.lineWidth = 1.8 / k;
+        ctx.beginPath();
+        ctx.arc(selected.x, selected.y, selected.r + 5 / k + 2, 0, TAU);
+        ctx.stroke();
+        ctx.strokeStyle = rgba(palette.accent, 0.32);
+        ctx.lineWidth = 1 / k;
+        ctx.beginPath();
+        ctx.arc(selected.x, selected.y, selected.r + 10 / k + 2, 0, TAU);
+        ctx.stroke();
+      }
+
+      const labelNodes: SimNode[] = [];
+      const byId = nodeByIdRef.current;
       if (focusId) {
-        labelIds.add(focusId);
-        neighbors?.forEach((id) => labelIds.add(id));
+        for (const id of [focusId, ...(neighbors ?? [])]) {
+          const n = byId.get(id);
+          if (n && n.x != null && n.y != null && inView(n.x, n.y)) labelNodes.push(n);
+        }
       } else {
-        const budget = Math.min(byDegreeRef.current.length, Math.max(8, Math.round(k * 34)));
-        for (let i = 0; i < budget; i++) labelIds.add(byDegreeRef.current[i].id);
-        if (matched) matched.forEach((id) => labelIds.add(id));
+        const budget = Math.max(8, Math.round(k * 34));
+        const labelled = new Set<string>();
+        for (const n of byDegreeRef.current) {
+          if (labelNodes.length >= budget) break;
+          if (n.x == null || n.y == null || !inView(n.x, n.y)) continue;
+          labelNodes.push(n);
+          labelled.add(n.id);
+        }
+        if (matched) {
+          for (const id of matched) {
+            const n = byId.get(id);
+            if (n && !labelled.has(id) && n.x != null && n.y != null && inView(n.x, n.y)) {
+              labelNodes.push(n);
+            }
+          }
+        }
       }
 
       const fontPx = LABEL_PX / k;
@@ -353,8 +425,7 @@ export function ForceGraph({
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
-      for (const n of simNodes) {
-        if (n.x == null || !labelIds.has(n.id)) continue;
+      for (const n of labelNodes) {
         const isFocus = n.id === focusId;
         const text = truncate(n.label, isFocus ? 40 : 24);
         const y = n.y! + n.r + fontPx * 0.95;
@@ -366,7 +437,7 @@ export function ForceGraph({
         ctx.fillStyle = rgba(palette.surface, 0.86);
         roundedRect(
           ctx,
-          n.x - w / 2 - padX,
+          n.x! - w / 2 - padX,
           y - fontPx / 2 - padY,
           w + padX * 2,
           fontPx + padY * 2,
@@ -374,7 +445,7 @@ export function ForceGraph({
         );
         ctx.fill();
         ctx.fillStyle = rgba(palette.text, isFocus ? 1 : 0.82);
-        ctx.fillText(text, n.x, y);
+        ctx.fillText(text, n.x!, y);
         ctx.globalAlpha = 1;
       }
 
@@ -383,8 +454,8 @@ export function ForceGraph({
         const edgeFont = EDGE_LABEL_PX / k;
         ctx.font = `500 ${edgeFont}px "IBM Plex Mono", ui-monospace, monospace`;
         for (const e of focusedEdges) {
-          const s = e.source as SimNode;
-          const d = e.target as SimNode;
+          const s = e.source;
+          const d = e.target;
           const mx = (s.x! + d.x!) / 2;
           const my = (s.y! + d.y!) / 2;
           const cx = mx - (d.y! - s.y!) * CURVATURE;
@@ -450,6 +521,7 @@ export function ForceGraph({
     });
 
     const byId = new Map(simNodes.map((n) => [n.id, n]));
+    const indexById = new Map(simNodes.map((n, i) => [n.id, i]));
     const simEdges: SimEdge[] = edges
       .filter((e) => byId.has(e.source) && byId.has(e.target))
       .map((e) => ({
@@ -469,64 +541,78 @@ export function ForceGraph({
     simNodesRef.current = simNodes;
     simEdgesRef.current = simEdges;
     adjacencyRef.current = adjacency;
+    nodeByIdRef.current = byId;
+    nodeIndexRef.current = indexById;
     byDegreeRef.current = [...simNodes].sort((a, b) => b.degree - a.degree);
+    draggingRef.current = null;
 
-    simRef.current?.stop();
-    const sim = forceSimulation<SimNode>(simNodes)
-      .force(
-        "link",
-        forceLink<SimNode, SimEdge>(simEdges)
-          .id((d) => d.id)
-          .distance((l) => 52 + (l.source as SimNode).r + (l.target as SimNode).r)
-          .strength(0.32)
-      )
-      .force("charge", forceManyBody<SimNode>().strength(-280).distanceMax(900))
-      .force("collide", forceCollide<SimNode>().radius((d) => d.r + 18).strength(0.85))
-      .force("x", forceX(0).strength(0.045))
-      .force("y", forceY(0).strength(0.055))
-      .alphaDecay(0.026);
+    const known = simNodes.reduce((count, n) => count + (cached.has(n.id) ? 1 : 0), 0);
+    const firstLayout = simNodes.length > 0 && known < simNodes.length / 2;
+    const generation = ++generationRef.current;
+    let awaitingFirst = firstLayout;
 
-    sim.on("tick", () => {
+    let worker = workerRef.current;
+    if (!worker) {
+      worker = new Worker(new URL("./layout.worker.ts", import.meta.url), { type: "module" });
+      workerRef.current = worker;
+    }
+
+    worker.onmessage = (event: MessageEvent<LayoutResponse>) => {
+      const { positions } = event.data;
+      if (event.data.generation !== generationRef.current) return;
+      if (positions.length !== simNodes.length * 2) return;
       const store = positionsRef.current;
-      for (const n of simNodes) {
-        if (n.x == null || n.y == null) continue;
+      const dragging = draggingRef.current;
+      for (let i = 0; i < simNodes.length; i++) {
+        const n = simNodes[i];
+        if (n !== dragging) {
+          n.x = positions[i * 2];
+          n.y = positions[i * 2 + 1];
+        }
         const entry = store.get(n.id);
         if (entry) {
-          entry.x = n.x;
-          entry.y = n.y;
+          entry.x = n.x!;
+          entry.y = n.y!;
           entry.pinned = n.pinned;
         } else {
-          store.set(n.id, { x: n.x, y: n.y, pinned: n.pinned });
+          store.set(n.id, { x: n.x!, y: n.y!, pinned: n.pinned });
+        }
+      }
+      if (awaitingFirst) {
+        awaitingFirst = false;
+        fadeRef.current = { start: performance.now(), active: true };
+        needsFitRef.current = true;
+        if (sizeRef.current.width > 0) {
+          needsFitRef.current = false;
+          fitRef.current();
         }
       }
       requestDrawRef.current();
-    });
-
-    simRef.current = sim;
-
-    // A type filter keeps most nodes, so their cached positions carry over and
-    // the layout only nudges. A workspace switch shares almost nothing, and
-    // that is what earns a fresh settle-and-fit.
-    const known = simNodes.reduce((count, n) => count + (cached.has(n.id) ? 1 : 0), 0);
-    const firstLayout = simNodes.length > 0 && known < simNodes.length / 2;
-    if (firstLayout) {
-      fadeRef.current = { start: performance.now(), active: true };
-      // Settle off-screen first so the graph resolves into a readable shape
-      // instead of animating out of a knot in front of the user.
-      sim.tick(simNodes.length > 600 ? 40 : 120);
-      needsFitRef.current = true;
-      queueMicrotask(() => {
-        if (!needsFitRef.current || sizeRef.current.width === 0) return;
-        needsFitRef.current = false;
-        handleRef.current?.fit();
-      });
-    }
-    requestDrawRef.current();
-
-    return () => {
-      sim.stop();
     };
+
+    const request: LayoutRequest = {
+      type: "init",
+      generation,
+      presettle: firstLayout,
+      nodes: simNodes.map((n) => ({
+        r: n.r,
+        x: n.x ?? null,
+        y: n.y ?? null,
+        pinned: n.pinned,
+      })),
+      edges: simEdges.map((e) => [indexById.get(e.source.id)!, indexById.get(e.target.id)!]),
+    };
+    worker.postMessage(request);
+    requestDrawRef.current();
   }, [nodes, edges, handleRef]);
+
+  useEffect(
+    () => () => {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    },
+    []
+  );
 
   // ── canvas setup: palette, sizing, zoom, pointer ───────────────────────────
   useEffect(() => {
@@ -597,7 +683,6 @@ export function ForceGraph({
     const selection = select(canvas);
     selection.call(zoomBehavior).on("dblclick.zoom", null);
 
-    let dragging: SimNode | null = null;
     let pointerStart: { x: number; y: number } | null = null;
     let moved = false;
 
@@ -607,22 +692,29 @@ export function ForceGraph({
       pointerStart = { x: event.clientX, y: event.clientY };
       moved = false;
       if (!hit) return;
-      dragging = hit;
+      draggingRef.current = hit;
       canvas!.setPointerCapture(event.pointerId);
-      simRef.current?.alphaTarget(0.24).restart();
-      const world = worldFromEvent(event);
-      hit.fx = world.x;
-      hit.fy = world.y;
+      moveDragged(hit, worldFromEvent(event));
+    }
+
+    function moveDragged(node: SimNode, world: { x: number; y: number }) {
+      node.fx = world.x;
+      node.fy = world.y;
+      node.x = world.x;
+      node.y = world.y;
+      const index = nodeIndexRef.current.get(node.id);
+      if (index === undefined) return;
+      const message: LayoutRequest = { type: "drag", index, x: world.x, y: world.y };
+      workerRef.current?.postMessage(message);
     }
 
     function onPointerMove(event: PointerEvent) {
       if (pointerStart && !moved) {
         moved = Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) > 4;
       }
+      const dragging = draggingRef.current;
       if (dragging) {
-        const world = worldFromEvent(event);
-        dragging.fx = world.x;
-        dragging.fy = world.y;
+        moveDragged(dragging, worldFromEvent(event));
         requestDrawRef.current();
         return;
       }
@@ -636,6 +728,7 @@ export function ForceGraph({
     }
 
     function onPointerUp(event: PointerEvent) {
+      const dragging = draggingRef.current;
       if (dragging) {
         dragging.pinned = true;
         positionsRef.current.set(dragging.id, {
@@ -643,7 +736,8 @@ export function ForceGraph({
           y: dragging.fy ?? dragging.y ?? 0,
           pinned: true,
         });
-        simRef.current?.alphaTarget(0);
+        const message: LayoutRequest = { type: "release" };
+        workerRef.current?.postMessage(message);
         if (canvas!.hasPointerCapture(event.pointerId)) {
           canvas!.releasePointerCapture(event.pointerId);
         }
@@ -652,7 +746,7 @@ export function ForceGraph({
         const hit = hitTest(event);
         onSelectRef.current(hit?.id ?? null);
       }
-      dragging = null;
+      draggingRef.current = null;
       pointerStart = null;
     }
 
@@ -765,7 +859,8 @@ export function ForceGraph({
           n.fy = null;
           positionsRef.current.delete(n.id);
         }
-        simRef.current?.alpha(0.9).restart();
+        const message: LayoutRequest = { type: "relayout" };
+        workerRef.current?.postMessage(message);
       },
       focusNode(id) {
         const node = simNodesRef.current.find((n) => n.id === id);
@@ -798,16 +893,7 @@ export function ForceGraph({
   );
 }
 
-function drawArrow(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  target: SimNode,
-  palette: Palette,
-  alpha: number,
-  k: number,
-  color?: RGB
-) {
+function appendArrow(path: Path2D, cx: number, cy: number, target: SimNode, k: number) {
   const dx = target.x! - cx;
   const dy = target.y! - cy;
   const len = Math.hypot(dx, dy) || 1;
@@ -817,12 +903,7 @@ function drawArrow(
   const tipX = target.x! - ux * gap;
   const tipY = target.y! - uy * gap;
   const size = 5 / k;
-
-  ctx.strokeStyle = rgba(color ?? palette.line, alpha);
-  ctx.lineWidth = 1.3 / k;
-  ctx.beginPath();
-  ctx.moveTo(tipX - ux * size - uy * size * 0.62, tipY - uy * size + ux * size * 0.62);
-  ctx.lineTo(tipX, tipY);
-  ctx.lineTo(tipX - ux * size + uy * size * 0.62, tipY - uy * size - ux * size * 0.62);
-  ctx.stroke();
+  path.moveTo(tipX - ux * size - uy * size * 0.62, tipY - uy * size + ux * size * 0.62);
+  path.lineTo(tipX, tipY);
+  path.lineTo(tipX - ux * size + uy * size * 0.62, tipY - uy * size - ux * size * 0.62);
 }
