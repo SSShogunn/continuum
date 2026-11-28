@@ -24,9 +24,11 @@ app = FastAPI(title="Continuum Backend", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.CONTINUUM_FRONTEND_URL],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=settings.CONTINUUM_CORS_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
+    allow_credentials=False,
+    max_age=600,
 )
 
 app.include_router(tokens.router)

@@ -17,6 +17,11 @@ class Settings:
     CONTINUUM_CORE_BASE_URL: str = os.environ.get("CONTINUUM_CORE_BASE_URL", "http://localhost:8788")
     CONTINUUM_FRONTEND_URL: str = os.environ.get("CONTINUUM_FRONTEND_URL", "http://localhost:3000")
     CONTINUUM_BACKEND_PUBLIC_URL: str = os.environ.get("CONTINUUM_BACKEND_PUBLIC_URL", "http://localhost:8789")
+    CONTINUUM_CORS_ORIGINS: list[str] = [
+        origin.strip().rstrip("/")
+        for origin in os.environ.get("CONTINUUM_CORS_ORIGINS", CONTINUUM_FRONTEND_URL).split(",")
+        if origin.strip()
+    ]
 
     PORT: int = int(os.environ.get("PORT", "8789"))
 
