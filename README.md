@@ -4,6 +4,8 @@ Persistent memory for AI agents, exposed as an MCP server. Connect Claude Code, 
 any MCP client, and it remembers your preferences, decisions, and project context across
 sessions instead of starting from zero every time.
 
+Built by [Aman Singh](https://github.com/SSShogunn).
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 [![Continuum demo](frontend/src/assets/continuum-demo.gif)](frontend/src/assets/continuum-demo.mp4)
@@ -186,12 +188,23 @@ Each service has an `.env.example` with inline comments for every variable. Nota
 - `core-mcp`: `CONTINUUM_DATABASE_URL`, `CONTINUUM_JWT_PUBLIC_KEY`,
   `CONTINUUM_FACT_EXTRACTION_MODEL` / `_API_KEY` (litellm model string).
 - `backend`: `DATABASE_URL`, Clerk keys, `CONTINUUM_BACKEND_JWT_PRIVATE_KEY` (paired with
-  core-mcp's public key).
+  core-mcp's public key), and optionally `CONTINUUM_CORS_ORIGINS` (comma-separated origins allowed
+  to call the API; defaults to `CONTINUUM_FRONTEND_URL`).
 - `frontend`: `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_BACKEND_URL` (called cross-origin with CORS),
   `VITE_CONTINUUM_MCP_URL` (shown in the dashboard's connect/install commands). Read at build
   time.
 - root: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `FRONTEND_PORT` (optional), and (optional,
   `tunnel` profile only) `CF_TUNNEL_TOKEN`.
+
+## Privacy
+
+The hosted instance's privacy policy is at
+[continuum.sshogunn.org/privacy](https://continuum.sshogunn.org/privacy).
+
+## Author
+
+Continuum is built and maintained by [Aman Singh](https://github.com/SSShogunn). Issues and pull
+requests are welcome.
 
 ## License
 

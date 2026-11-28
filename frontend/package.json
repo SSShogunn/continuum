@@ -1,5 +1,6 @@
 {
   "name": "frontend",
+  "author": "Aman Singh (https://github.com/SSShogunn)",
   "private": true,
   "version": "0.0.0",
   "type": "module",
