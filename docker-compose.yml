@@ -8,7 +8,7 @@ services:
       CI: "true"
     command: sh -c "corepack enable && pnpm install --frozen-lockfile && pnpm dev --host 0.0.0.0 --port 3000"
     ports:
-      - "${FRONTEND_PORT:-3000}:3000"
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     volumes:
       - ./frontend:/app
       - frontend-node-modules:/app/node_modules
@@ -21,7 +21,7 @@ services:
     container_name: continuum-backend
     restart: unless-stopped
     ports:
-      - "8789:8789"
+      - "127.0.0.1:8789:8789"
     volumes:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
@@ -47,10 +47,13 @@ services:
     container_name: continuum-core-mcp
     restart: unless-stopped
     ports:
-      - "8788:8788"
+      - "127.0.0.1:8788:8788"
     volumes:
       - ./core-mcp:/app
       - core-mcp-venv:/app/.venv
+      - fastembed-cache:/fastembed_cache
+    environment:
+      FASTEMBED_CACHE_PATH: /fastembed_cache
     env_file:
       - ./core-mcp/.env
     command: ["sh", "-c", "uv run alembic upgrade head && uv run watchfiles 'python -m app.server' /app"]
@@ -60,6 +63,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 90s
+      start_interval: 5s
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,10 +77,15 @@ services:
     volumes:
       - ./core-mcp:/app
       - core-mcp-venv:/app/.venv
+      - fastembed-cache:/fastembed_cache
+    environment:
+      FASTEMBED_CACHE_PATH: /fastembed_cache
     env_file:
       - ./core-mcp/.env
     command: ["uv", "run", "arq", "app.worker.WorkerSettings"]
     depends_on:
+      core-mcp:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -120,5 +129,6 @@ services:
 volumes:
   frontend-node-modules:
   core-mcp-venv:
+  fastembed-cache:
   postgres-data:
   redis-data:
