@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { motion } from "motion/react";
 import { ContinuumMark } from "@/components/continuum-mark";
+import { BuiltBy } from "@/components/built-by";
 
 export function AuthShell({
   tab,
@@ -70,11 +71,17 @@ export function AuthShell({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.4, delay: 0.35 }}
-          className="mt-6 text-center font-mono text-xs text-muted-foreground"
+          className="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center font-mono text-xs text-muted-foreground"
         >
           <Link to="/" className="transition-colors hover:text-foreground">
             ← Back to home
           </Link>
+          <span aria-hidden>·</span>
+          <Link to="/privacy" className="transition-colors hover:text-foreground">
+            Privacy
+          </Link>
+          <span aria-hidden>·</span>
+          <BuiltBy />
         </motion.p>
       </div>
     </main>

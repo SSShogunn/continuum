@@ -8,8 +8,9 @@ import SignUp from "@/pages/SignUp";
 import SsoCallback from "@/pages/SsoCallback";
 import OAuthConnect from "@/pages/OAuthConnect";
 import Device from "@/pages/Device";
+import Privacy from "@/pages/Privacy";
 import DashboardLayout from "@/layouts/DashboardLayout";
-import Dashboard from "@/pages/dashboard/Dashboard";
+import Usage from "@/pages/dashboard/Usage";
 import Activity from "@/pages/dashboard/Activity";
 import Memory from "@/pages/dashboard/Memory";
 import MemoryGraph from "@/pages/dashboard/MemoryGraph";
@@ -42,7 +43,7 @@ function DashboardIndex() {
   const { isNewUser, loading } = useOnboarding();
   if (loading) return null;
   if (isNewUser) return <Navigate to="/dashboard/connections" replace />;
-  return <Dashboard />;
+  return <MemoryGraph />;
 }
 
 export default function App() {
@@ -56,12 +57,14 @@ export default function App() {
         <Route path="/sso-callback" element={<SsoCallback />} />
         <Route path="/oauth-connect" element={<OAuthConnect />} />
         <Route path="/device" element={<Device />} />
+        <Route path="/privacy" element={<Privacy />} />
         <Route element={<RequireAuth />}>
           <Route path="/dashboard" element={<DashboardLayout />}>
             <Route index element={<DashboardIndex />} />
+            <Route path="usage" element={<Usage />} />
             <Route path="activity" element={<Activity />} />
             <Route path="memory" element={<Memory />} />
-            <Route path="memory-graph" element={<MemoryGraph />} />
+            <Route path="memory-graph" element={<Navigate to="/dashboard" replace />} />
             <Route path="export" element={<Export />} />
             <Route path="connections" element={<Connections />} />
             <Route path="admin" element={<Admin />} />

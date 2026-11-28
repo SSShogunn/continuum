@@ -199,7 +199,7 @@ export default function ActivityPage() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        See the <Link to="/dashboard" className="underline underline-offset-2">Stats</Link> page for aggregate trends.
+        See the <Link to="/dashboard/usage" className="underline underline-offset-2">Usage</Link> page for aggregate trends.
       </p>
       </div>
     </Page>

@@ -185,6 +185,16 @@ export default function SignUpPage() {
           </form>
         )}
 
+        {step === "details" && (
+          <p className="font-mono text-[0.68rem] leading-relaxed text-muted-foreground">
+            By creating an account you agree to how your data is handled in the{" "}
+            <Link to="/privacy" className="text-card-foreground underline underline-offset-2">
+              privacy policy
+            </Link>
+            .
+          </p>
+        )}
+
         {step === "code" && (
           <form onSubmit={handleCodeSubmit} className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">

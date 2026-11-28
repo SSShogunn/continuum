@@ -15,7 +15,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Page, Section } from "@/components/page";
 import { EmptyState, ErrorState, StatGridSkeleton, PanelSkeleton } from "@/components/states";
 import { useApiClient } from "@/lib/api-client";
-import { AlertTriangle, BarChart3, Gauge, Timer, Database, Share2, Plug } from "lucide-react";
+import { AlertTriangle, BarChart3, Gauge, Timer, Plug } from "lucide-react";
 
 interface ToolStat {
   tool: string;
@@ -37,20 +37,6 @@ interface Stats {
   error_rate: number;
   per_tool: ToolStat[];
   timeseries: TimeseriesPoint[];
-}
-
-interface MemoryStats {
-  total_entries: number;
-  by_category: { category: string; count: number }[];
-  by_project: { project: string; count: number }[];
-  created_per_day: { day: string; count: number }[];
-}
-
-interface GraphStats {
-  node_count: number;
-  edge_count: number;
-  by_type: { type: string; count: number }[];
-  top_entities: { name: string; type: string; degree: number }[];
 }
 
 const TOOLTIP_CONTENT_STYLE = {
@@ -120,13 +106,11 @@ function StatCard({
   );
 }
 
-export default function StatsPage() {
+export default function UsagePage() {
   const api = useApiClient();
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
-  const [graphStats, setGraphStats] = useState<GraphStats | null>(null);
 
   useEffect(() => {
     api
@@ -139,16 +123,6 @@ export default function StatsPage() {
         setError(String(e));
         setLoading(false);
       });
-
-    api
-      .get<MemoryStats>("/api/memory/stats")
-      .then((data) => setMemoryStats(data))
-      .catch(() => {});
-
-    api
-      .get<GraphStats>("/api/memory/graph/stats")
-      .then((data) => setGraphStats(data))
-      .catch(() => {});
   }, [api]);
 
   const avgLatency =
@@ -194,8 +168,8 @@ export default function StatsPage() {
 
   return (
     <Page
-      title="Overview"
-      description="Your Continuum usage across all clients"
+      title="Usage"
+      description="Tool calls, errors and latency across all your clients"
       icon={BarChart3}
     >
       {loading ? (
@@ -367,64 +341,6 @@ export default function StatsPage() {
               </CardContent>
             </Card>
           </Section>
-
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <Section title="Memory breakdown">
-              <Card surface="chrome">
-                <CardContent className="space-y-3">
-                  {!memoryStats || memoryStats.total_entries === 0 ? (
-                    <p className="text-muted-foreground text-sm">No memory entries yet.</p>
-                  ) : (
-                    <>
-                      <div className="h-40">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={memoryStats.by_category} layout="vertical" margin={{ left: 24 }}>
-                            <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                            <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                            <YAxis type="category" dataKey="category" tick={{ fontSize: 11 }} width={100} />
-                            <Tooltip
-                              contentStyle={TOOLTIP_CONTENT_STYLE}
-                              itemStyle={TOOLTIP_ITEM_STYLE}
-                              labelStyle={TOOLTIP_LABEL_STYLE}
-                            />
-                            <Bar dataKey="count" fill="var(--chart-1)" radius={[0, 4, 4, 0]} />
-                          </BarChart>
-                        </ResponsiveContainer>
-                      </div>
-                      {memoryStats.by_project.length > 1 && (
-                        <div className="pt-2 border-t space-y-1.5">
-                          <p className="text-xs text-muted-foreground">By project</p>
-                          {memoryStats.by_project.map((w) => (
-                            <div key={w.project || "global"} className="flex items-center justify-between text-xs">
-                              <span className="font-mono">{w.project || "global"}</span>
-                              <span className="text-muted-foreground">{w.count}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-            </Section>
-
-            <Section title="Graph">
-              <div className="grid grid-cols-2 gap-4">
-                <StatCard
-                  label="Entities"
-                  value={graphStats?.node_count ?? 0}
-                  icon={Database}
-                  tone="bg-chart-1/15 text-chart-1"
-                />
-                <StatCard
-                  label="Edges"
-                  value={graphStats?.edge_count ?? 0}
-                  icon={Share2}
-                  tone="bg-chart-3/15 text-chart-3"
-                />
-              </div>
-            </Section>
-          </div>
         </div>
       )}
     </Page>

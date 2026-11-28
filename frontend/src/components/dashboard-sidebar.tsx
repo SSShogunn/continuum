@@ -39,22 +39,23 @@ import {
 import { ProjectSwitcher } from "@/components/project-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ContinuumMark } from "@/components/continuum-mark";
+import { BuiltBy } from "@/components/built-by";
 import { useOnboarding } from "@/lib/onboarding-context";
 
 const NAV_GROUPS = [
   {
-    label: "Insights",
+    label: "Knowledge",
     links: [
-      { href: "/dashboard", label: "Overview", icon: BarChart3, gated: true, adminOnly: false },
-      { href: "/dashboard/activity", label: "Activity", icon: Activity, gated: true, adminOnly: false },
+      { href: "/dashboard", label: "Graph", icon: Share2, gated: true, adminOnly: false },
+      { href: "/dashboard/memory", label: "Entries", icon: Database, gated: true, adminOnly: false },
+      { href: "/dashboard/export", label: "Export", icon: FileOutput, gated: true, adminOnly: false },
     ],
   },
   {
-    label: "Memory",
+    label: "Insights",
     links: [
-      { href: "/dashboard/memory", label: "Entries", icon: Database, gated: true, adminOnly: false },
-      { href: "/dashboard/memory-graph", label: "Graph", icon: Share2, gated: true, adminOnly: false },
-      { href: "/dashboard/export", label: "Export", icon: FileOutput, gated: true, adminOnly: false },
+      { href: "/dashboard/usage", label: "Usage", icon: BarChart3, gated: true, adminOnly: false },
+      { href: "/dashboard/activity", label: "Activity", icon: Activity, gated: true, adminOnly: false },
     ],
   },
   {
@@ -162,6 +163,13 @@ export function DashboardSidebar() {
       <SidebarSeparator />
 
       <SidebarFooter>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2 pb-1 font-mono text-[10px] text-muted-foreground group-data-[collapsible=icon]:hidden">
+          <BuiltBy />
+          <span aria-hidden>·</span>
+          <Link to="/privacy" className="underline-offset-2 transition-colors hover:text-foreground hover:underline">
+            Privacy
+          </Link>
+        </div>
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild tooltip="GitHub">

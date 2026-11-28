@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowLeftRight,
   ArrowRight,
+  ChevronDown,
   Locate,
   Maximize2,
   PanelLeft,
@@ -13,7 +14,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { projectLabel, useProject } from "@/lib/project-context";
+import { ALL_PROJECTS, GLOBAL, projectLabel, useProject } from "@/lib/project-context";
 import { useTheme } from "@/lib/theme-context";
 import { useApiClient } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -63,13 +64,15 @@ interface Relation {
   episode: string;
 }
 
+const RAIL_PAGE = 150;
+
 function readablePredicate(predicate: string) {
   return predicate.replace(/_/g, " ").toLowerCase();
 }
 
 export default function MemoryGraphPage() {
   const api = useApiClient();
-  const { project } = useProject();
+  const { project, projects, globalCount } = useProject();
   const { resolvedTheme } = useTheme();
 
   const [nodes, setNodes] = useState<ApiNode[]>([]);
@@ -78,6 +81,8 @@ export default function MemoryGraphPage() {
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [summaryOpen, setSummaryOpen] = useState(true);
+  const [railLimit, setRailLimit] = useState(RAIL_PAGE);
   const [hiddenTypes, setHiddenTypes] = useState<Set<string>>(new Set());
   // Below lg the rail overlays the plot, so it starts closed there rather than
   // covering the graph the user came to look at.
@@ -206,6 +211,14 @@ export default function MemoryGraphPage() {
     [visible.graphNodes]
   );
 
+  const hubs = useMemo(() => ranked.filter((n) => n.degree > 0).slice(0, 5), [ranked]);
+
+  const memoryCount = useMemo(() => {
+    if (scope === ALL_PROJECTS) return globalCount + projects.reduce((sum, p) => sum + p.memories, 0);
+    if (scope === GLOBAL) return globalCount;
+    return projects.find((p) => p.project === scope)?.memories ?? 0;
+  }, [scope, projects, globalCount]);
+
   const query = search.trim().toLowerCase();
 
   const matchedIds = useMemo(() => {
@@ -221,6 +234,14 @@ export default function MemoryGraphPage() {
     () => (matchedIds ? ranked.filter((n) => matchedIds.has(n.id)) : ranked),
     [ranked, matchedIds]
   );
+
+  const selectedRailIndex = useMemo(
+    () => (selectedId ? railNodes.findIndex((n) => n.id === selectedId) : -1),
+    [railNodes, selectedId]
+  );
+  const railCount = Math.max(railLimit, selectedRailIndex + 1);
+  const railShown = useMemo(() => railNodes.slice(0, railCount), [railNodes, railCount]);
+  const railRemaining = railNodes.length - railShown.length;
 
   const selectedNode = selectedId ? nodeById.get(selectedId) ?? null : null;
   const selectedRelations = selectedId ? relationsById.get(selectedId) ?? [] : [];
@@ -260,11 +281,11 @@ export default function MemoryGraphPage() {
 
   return (
     <Page
-      title="Memory graph"
+      title="Knowledge graph"
       description={
         loading
           ? `Loading ${scopeLabel}…`
-          : `${visible.graphNodes.length} entities · ${visible.graphEdges.length} relations in ${scopeLabel}`
+          : `Everything Continuum knows in ${scopeLabel}, plotted as cross-references`
       }
       icon={Share2}
       fill
@@ -301,7 +322,10 @@ export default function MemoryGraphPage() {
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setRailLimit(RAIL_PAGE);
+                    }}
                     placeholder="Find an entity…"
                     className="h-8 pl-8 font-mono text-xs"
                   />
@@ -394,7 +418,7 @@ export default function MemoryGraphPage() {
                       : "Every type is hidden — re-enable one above."}
                   </p>
                 ) : (
-                  railNodes.map((n) => {
+                  railShown.map((n) => {
                     const active = n.id === selectedId;
                     return (
                       <button
@@ -418,6 +442,14 @@ export default function MemoryGraphPage() {
                       </button>
                     );
                   })
+                )}
+                {!loading && railRemaining > 0 && (
+                  <button
+                    onClick={() => setRailLimit(railCount + RAIL_PAGE * 2)}
+                    className="w-full border-t px-3 py-2.5 text-center font-mono text-[10px] tracking-wide text-muted-foreground uppercase transition-colors hover:bg-accent/50 hover:text-foreground"
+                  >
+                    Show {Math.min(railRemaining, RAIL_PAGE * 2)} more · {railRemaining} left
+                  </button>
                 )}
               </div>
             </motion.aside>
@@ -488,6 +520,26 @@ export default function MemoryGraphPage() {
                 matchedIds={matchedIds}
                 onSelect={handleSelect}
                 handleRef={graphHandle}
+              />
+
+              <KnowledgeSummary
+                open={summaryOpen}
+                onToggle={() => setSummaryOpen((v) => !v)}
+                scopeLabel={scopeLabel}
+                memories={memoryCount}
+                entities={visible.graphNodes.length}
+                relations={visible.graphEdges.length}
+                types={presentTypes.map((type) => ({
+                  type,
+                  count: typeCounts.get(type) ?? 0,
+                  color: entityColor(type, resolvedTheme),
+                }))}
+                hubs={hubs.map((n) => ({
+                  ...n,
+                  color: entityColor(n.type, resolvedTheme),
+                }))}
+                selectedId={selectedId}
+                onPick={selectFromRail}
               />
 
               <p className="pointer-events-none absolute bottom-3 left-4 hidden font-mono text-[10px] tracking-wide text-muted-foreground/70 sm:block">
@@ -631,5 +683,123 @@ export default function MemoryGraphPage() {
         </AnimatePresence>
       </div>
     </Page>
+  );
+}
+
+function KnowledgeSummary({
+  open,
+  onToggle,
+  scopeLabel,
+  memories,
+  entities,
+  relations,
+  types,
+  hubs,
+  selectedId,
+  onPick,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  scopeLabel: string;
+  memories: number;
+  entities: number;
+  relations: number;
+  types: { type: string; count: number; color: string }[];
+  hubs: (GraphNodeInput & { color: string })[];
+  selectedId: string | null;
+  onPick: (id: string) => void;
+}) {
+  const typeTotal = types.reduce((sum, t) => sum + t.count, 0);
+  const figures = [
+    ["Memories", memories],
+    ["Entities", entities],
+    ["Relations", relations],
+  ] as const;
+
+  return (
+    <div className="absolute top-3 left-3 z-10 w-[min(17rem,calc(100%-1.5rem))] overflow-hidden rounded-md border bg-background/90 shadow-sm backdrop-blur-sm">
+      <button
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/50"
+      >
+        <span className="min-w-0 truncate font-mono text-[10px] tracking-[0.08em] text-muted-foreground uppercase">
+          On file · {scopeLabel}
+        </span>
+        <ChevronDown
+          className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", !open && "-rotate-90")}
+        />
+      </button>
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            key="summary-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <div className="grid grid-cols-3 border-t">
+              {figures.map(([label, value]) => (
+                <div key={label} className="px-3 py-2.5 not-last:border-r">
+                  <p className="font-heading text-xl leading-none font-semibold tabular-nums">{value}</p>
+                  <p className="mt-1 font-mono text-[10px] tracking-wide text-muted-foreground uppercase">
+                    {label}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {typeTotal > 0 && (
+              <div className="border-t px-3 py-2.5">
+                <div className="flex h-1.5 overflow-hidden rounded-full bg-muted">
+                  {types.map((t) => (
+                    <span
+                      key={t.type}
+                      title={`${t.type} · ${t.count}`}
+                      style={{ width: `${(t.count / typeTotal) * 100}%`, backgroundColor: t.color }}
+                    />
+                  ))}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-x-2.5 gap-y-1">
+                  {types.slice(0, 6).map((t) => (
+                    <span key={t.type} className="flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+                      <span className="size-1.5 rounded-full" style={{ backgroundColor: t.color }} />
+                      {t.type}
+                      <span className="tabular-nums opacity-70">{t.count}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {hubs.length > 0 && (
+              <div className="border-t py-1.5">
+                <p className="px-3 pb-1 font-mono text-[10px] tracking-[0.08em] text-muted-foreground uppercase">
+                  Most connected
+                </p>
+                {hubs.map((n) => (
+                  <button
+                    key={n.id}
+                    onClick={() => onPick(n.id)}
+                    className={cn(
+                      "flex w-full items-center gap-2 px-3 py-1 text-left transition-colors",
+                      n.id === selectedId ? "bg-accent" : "hover:bg-accent/50"
+                    )}
+                  >
+                    <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: n.color }} />
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs">{n.label}</span>
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+                      {n.degree}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
