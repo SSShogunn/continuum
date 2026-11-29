@@ -1,6 +1,6 @@
 # Architecture
 
-Internals of the memory pipeline and the Claude Code hooks. See the [README](../README.md) for
+Internals of the memory pipeline and the Claude Code plugin. See the [README](../README.md) for
 setup and usage.
 
 ## Memory pipeline
@@ -34,10 +34,16 @@ the two are fused with reciprocal rank fusion.
 
 ## Auth & revocation
 
-MCP tokens are RS256 JWTs minted by `backend` and verified by `core-mcp`, with no `exp` claim —
-`core-mcp` instead polls `backend` for revocations every `CONTINUUM_REVOCATION_POLL_SECONDS`
-(default 30s), via `CONTINUUM_INTERNAL_SECRET` / `CONTINUUM_BACKEND_PUBLIC_URL`. Revoking a
-connection or token from the dashboard's Connections page takes effect within that window.
+MCP tokens are RS256 JWTs minted by `backend` and verified by `core-mcp`. There are two kinds:
+
+- **OAuth sessions** (Claude.ai, `claude mcp add`): a one-hour access token plus a rotating
+  refresh token.
+- **Dashboard tokens** (the Claude Code plugin): created on the Connections page, valid for one
+  year.
+
+`core-mcp` polls `backend` for revocations every `CONTINUUM_REVOCATION_POLL_SECONDS` (default
+30s), via `CONTINUUM_INTERNAL_SECRET` / `CONTINUUM_BACKEND_PUBLIC_URL`. Revoking a connection or
+token from the dashboard's Connections page takes effect within that window.
 
 ## Auto-injected context
 
@@ -90,31 +96,32 @@ rules last sent and the memories/facts already surfaced:
 - Hooks that send no `session_id` (older installs) keep the inject-everything behaviour. A Redis
   failure degrades to sending, never to dropping.
 
-### The hooks themselves
+### The plugin
 
-Everything the hooks need lives in `hooks/`, served by `core-mcp` via redirect to GitHub's
-release CDN (`hooks-latest` / `hooks-payload`, synced by `.github/workflows/release-hooks.yml`)
-rather than raw.githubusercontent.com, which rate-limits under load.
+`.claude-plugin/marketplace.json` makes this repository a plugin marketplace with one plugin,
+`plugin/`:
 
-| file | served at | role |
-| --- | --- | --- |
-| `install_hook.js` | `GET /install_hook.js` | installer, run via `curl\|node` / `irm\|node` |
-| `continuum_context_inject.js` | `GET /continuum_context_inject.js` | `UserPromptSubmit` + `SessionStart` hook |
-| `continuum_session_capture.js` | `GET /continuum_session_capture.js` | `SessionEnd` + `PreCompact` hook |
-| `continuum_self_update.js` | `GET /continuum_self_update.js` | background updater |
-| `uninstall_hook.js` | `GET /uninstall_hook.js` | reverse install, no token needed |
+| file | role |
+| --- | --- |
+| `.claude-plugin/plugin.json` | version, and the token the user is asked for at install |
+| `.mcp.json` | the memory server, authenticated with that token |
+| `hooks/hooks.json` | which events run which script |
+| `scripts/context_inject.js` | `SessionStart` + `UserPromptSubmit`: calls `/hook/context` |
+| `scripts/session_capture.js` | `PreCompact` + `SessionEnd`: calls `/hook/session` |
+| `scripts/lib.js` | secret removal, project detection, server calls |
 
-Plain Node, no shell, no dependencies (built-in `fetch`, Node 18+) — one implementation covers
-Linux/macOS/Windows. Every failure path (no token, dead network, timeout) exits 0 silently, so the
-hook can never block a prompt.
+Claude Code stores the token as a sensitive plugin option and passes it to the hooks as
+`CLAUDE_PLUGIN_OPTION_API_TOKEN`. Plain Node with no dependencies (Node 18+). Every failure path
+(no token, dead network, timeout) exits 0, so a hook can never block a prompt; a rejected token is
+reported once at session start.
 
-The context hook spawns `continuum_self_update.js` detached, at most once every
-`CONTINUUM_UPDATE_INTERVAL_HOURS` (default 24), after it has already written its own output — the
-update check is never in the path of a prompt. The updater SHA-256s each installed hook against
-the published copy and atomically replaces only what drifted; a payload that fails to parse as JS
-is discarded rather than written. It also adds events introduced after an install (SessionStart,
-PreCompact) to `settings.json`, reusing the command the install already registered, so existing
-installs don't need a reinstall. Disable with `touch ~/.continuum/no-auto-update`.
+Claude Code installs and updates the plugin. Users receive a change only when `version` in
+`plugin.json` goes up, which continuous integration enforces.
+
+Prompts and transcripts have common password and key patterns replaced with `[redacted]` before
+they are sent. This is pattern matching, so it cannot recognise every secret.
+
+Touching `~/.continuum/hook-disabled` turns both hooks off.
 
 Projects are resolved on the server from what the hook sends. The hook walks up from Claude
 Code's `cwd` to the enclosing git repo (a `.git` directory, or a `.git` file for worktrees and
@@ -135,7 +142,7 @@ same "only if it remembers" problem as retrieval. The capture hook posts transcr
 preferences, standing rules, project state) and saves them directly.
 
 - **Incremental.** It runs at `PreCompact` and `SessionEnd`, sending only the turns added since the
-  session's last successful capture (offset in `~/.continuum/capture-state/`). Long sessions are
+  session's last successful capture (offset in the plugin's data folder, `capture-state/`). Long sessions are
   captured piece by piece instead of only their last 40k chars. Injected text (`isMeta`,
   `<command-…>`/`<system-reminder>` wrappers) is skipped so the extractor isn't fed its own memories.
 - **Scoped per fact.** The extractor marks each candidate `global` (true in every project) or
@@ -159,5 +166,5 @@ Disable capture with `~/.continuum/capture-disabled` — context injection keeps
 
 ```bash
 cd core-mcp && PYTHONPATH=. uv run pytest tests   # hook context assembly, capture merge rules, storage
-node --test hooks/test/hooks.test.js      # hook scripts against a fake server
+node --test plugin/test/plugin.test.js    # plugin hooks against a fake server
 ```

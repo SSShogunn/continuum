@@ -14,17 +14,17 @@ instead of starting from zero every time.
 
 - **Persistent memory** — save, search, list and delete entries, each scoped to one project or
   global, with a category (rule, preference, decision, fact, …).
-- **Automatic projects** — hooks detect the git repo you're in, so the same repo is the same
+- **Automatic projects** — the plugin detects the git repo you're in, so the same repo is the same
   project on every machine.
 - **Knowledge graph** — saved memories are extracted into entities and one-sentence facts.
   Facts a newer memory contradicts are marked no-longer-true instead of deleted.
-- **Auto-injected context** — an optional Claude Code hook adds relevant memory to every prompt,
+- **Auto-injected context** — the Claude Code plugin adds relevant memory to every prompt,
   without the model having to call a tool.
-- **Session capture** — the same hook saves durable facts from your sessions and merges them
+- **Session capture** — the plugin also saves durable facts from your sessions and merges them
   into existing entries instead of duplicating.
 - **OAuth 2.0** — PKCE with dynamic client registration; works with Claude.ai out of the box.
 
-How the memory pipeline and hooks work: [docs/architecture.md](docs/architecture.md).
+How the memory pipeline and plugin work: [docs/architecture.md](docs/architecture.md).
 
 ## Tech stack
 
@@ -34,21 +34,30 @@ How the memory pipeline and hooks work: [docs/architecture.md](docs/architecture
 | API | Python, FastAPI, Clerk auth |
 | Frontend | React, Vite, TypeScript |
 | Data | Postgres + pgvector, Redis |
-| Hooks | Node (no dependencies) |
+| Claude Code plugin | Node hooks (no dependencies) |
 | Infra | Docker Compose |
 
 ## Try it
 
 1. Sign up at [continuum.sshogunn.org](https://continuum.sshogunn.org).
 2. Connect a client:
-   - **Claude Code:** `claude mcp add --transport http continuum https://continuum-mcp.sshogunn.org/mcp`
+   - **Claude Code:** create a token on the dashboard's Connections page, then install the plugin
+     and paste the token when asked (needs Node 18+):
+     ```
+     /plugin marketplace add SSShogunn/continuum
+     /plugin install continuum@continuum
+     ```
    - **Claude.ai:** Settings → Connectors → Add custom connector → `https://continuum-mcp.sshogunn.org/mcp`
-3. Optional — install the Claude Code hooks for auto-injected context and session capture
-   (needs Node 18+):
-   ```bash
-   curl -fsSL https://continuum-mcp.sshogunn.org/install_hook.js | node
-   ```
-   On Windows PowerShell: `irm https://continuum-mcp.sshogunn.org/install_hook.js | node -`
+
+The plugin brings the memory tools, context on every prompt and session capture. Tokens expire
+after one year; passwords and keys matching common patterns are removed before anything is sent.
+
+Used the old `curl | node` installer? Remove it first so memory isn't added twice:
+
+```bash
+curl -fsSL https://github.com/SSShogunn/continuum/releases/download/hooks-latest/uninstall_hook.js | node
+claude mcp remove continuum
+```
 
 ## MCP tools
 
@@ -88,13 +97,14 @@ docker compose up -d --build
 
 Add your Clerk keys to `backend/.env` and `frontend/.env`, and the LLM key to `core-mcp/.env`.
 Then open <http://localhost:3000>, sign up, and connect a client to
-`http://localhost:8788/mcp`. Migrations run on boot.
+`http://localhost:8788/mcp`. Migrations run on boot. To point the plugin at your local server,
+start Claude Code with `CONTINUUM_MCP_URL=http://localhost:8788`.
 
 Tests:
 
 ```bash
 cd core-mcp && PYTHONPATH=. uv run pytest tests
-node --test hooks/test/hooks.test.js
+node --test plugin/test/plugin.test.js
 ```
 
 ## Project structure
@@ -103,7 +113,7 @@ node --test hooks/test/hooks.test.js
 core-mcp/   MCP server, memory pipeline, knowledge graph, arq worker (FastMCP)
 backend/    Web API: Clerk auth, OAuth, token management (FastAPI)
 frontend/   Dashboard, connect flow and landing page (React + Vite)
-hooks/      Claude Code hooks, installer and updater (Node) + tests
+plugin/     Claude Code plugin: hooks and memory server settings (Node) + tests
 docs/       Architecture notes
 ```
 
