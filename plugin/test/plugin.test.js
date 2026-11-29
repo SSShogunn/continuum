@@ -10,7 +10,6 @@ const { spawn } = require("child_process");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const { redact } = require("../scripts/lib");
-const manifest = require("../.claude-plugin/plugin.json");
 
 let server;
 let url;
@@ -94,10 +93,9 @@ test("SessionStart asks for session-start context and answers as SessionStart", 
   assert.strictEqual(JSON.parse(out).hookSpecificOutput.hookEventName, "SessionStart");
 });
 
-test("a prompt is sent with the plugin token and version, and its context is returned", async () => {
+test("a prompt is sent with the plugin token, and its context is returned", async () => {
   const { out } = await run("context_inject.js", home(), prompt);
   assert.strictEqual(requests[0].headers.authorization, "Bearer tok");
-  assert.strictEqual(requests[0].headers["x-continuum-hook-version"], manifest.version);
   assert.strictEqual(JSON.parse(out).hookSpecificOutput.additionalContext, "CTX");
 });
 

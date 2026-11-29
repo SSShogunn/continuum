@@ -3,7 +3,6 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { version } = require("../.claude-plugin/plugin.json");
 
 const USER_DIR = path.join(os.homedir(), ".continuum");
 const CONTINUUM_URL = (process.env.CONTINUUM_MCP_URL || "https://continuum-mcp.sshogunn.org").replace(/\/$/, "");
@@ -130,11 +129,7 @@ async function post(route, token, payload, timeoutMs) {
   try {
     const response = await fetch(`${CONTINUUM_URL}${route}`, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        "X-Continuum-Hook-Version": version,
-      },
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
