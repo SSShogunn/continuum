@@ -90,19 +90,3 @@ class OAuthCode(Base):
     createdAt: Mapped[datetime] = mapped_column(
         UTCDateTime, nullable=False, server_default=func.current_timestamp()
     )
-
-
-class DeviceAuthorization(Base):
-    __tablename__ = "DeviceAuthorization"
-
-    id: Mapped[str] = mapped_column(Text, primary_key=True, default=_uuid)
-    deviceCodeHash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
-    userCode: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
-    deviceName: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(Text, nullable=False, default="pending")
-    clerkUserId: Mapped[str | None] = mapped_column(Text, nullable=True)
-    expiresAt: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
-    lastPolledAt: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
-    createdAt: Mapped[datetime] = mapped_column(
-        UTCDateTime, nullable=False, server_default=func.current_timestamp()
-    )

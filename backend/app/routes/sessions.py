@@ -5,41 +5,25 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
-from fastapi import APIRouter, Depends, Form, HTTPException, Response
+from fastapi import APIRouter, Depends, Form, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
-from sqlalchemy import delete, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_session
-from app.deps import get_current_user
 from app.jwt import mint_mcp_token
-from app.models import DeviceAuthorization, McpToken
+from app.models import McpToken
 
-router = APIRouter(tags=["device"])
+router = APIRouter(tags=["sessions"])
 
-DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-DEVICE_CODE_TTL = timedelta(minutes=10)
-POLL_INTERVAL = 5
 ACCESS_TOKEN_TTL = 3600
 REFRESH_TOKEN_TTL = timedelta(days=60)
 ROTATION_GRACE = timedelta(seconds=60)
 
-_USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"
-_USER_CODE_LENGTH = 8
-
 
 def _hash(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
-
-
-def _normalize_user_code(code: str) -> str:
-    return "".join(c for c in code.upper() if c in _USER_CODE_ALPHABET)
-
-
-def _format_user_code(code: str) -> str:
-    return f"{code[:4]}-{code[4:]}"
 
 
 def _utc(dt: datetime) -> datetime:
@@ -62,126 +46,6 @@ def _token_response(access_token: str, refresh_token: str | None) -> JSONRespons
     if refresh_token:
         content["refresh_token"] = refresh_token
     return JSONResponse(content=content, headers={"Cache-Control": "no-store"})
-
-
-@router.post("/oauth/device_authorization")
-async def device_authorization(
-    device_name: str = Form(default="unknown device"),
-    session: AsyncSession = Depends(get_session),
-):
-    now = datetime.now(timezone.utc)
-    await session.execute(delete(DeviceAuthorization).where(DeviceAuthorization.expiresAt < now))
-
-    device_code = secrets.token_urlsafe(32)
-    while True:
-        user_code = "".join(secrets.choice(_USER_CODE_ALPHABET) for _ in range(_USER_CODE_LENGTH))
-        taken = await session.scalar(
-            select(DeviceAuthorization.id).where(DeviceAuthorization.userCode == user_code)
-        )
-        if not taken:
-            break
-
-    session.add(
-        DeviceAuthorization(
-            deviceCodeHash=_hash(device_code),
-            userCode=user_code,
-            deviceName=device_name.strip()[:100] or "unknown device",
-            expiresAt=now + DEVICE_CODE_TTL,
-        )
-    )
-    await session.commit()
-
-    verification_uri = f"{settings.CONTINUUM_FRONTEND_URL.rstrip('/')}/device"
-    display_code = _format_user_code(user_code)
-    return JSONResponse(
-        content={
-            "device_code": device_code,
-            "user_code": display_code,
-            "verification_uri": verification_uri,
-            "verification_uri_complete": f"{verification_uri}?code={display_code}",
-            "expires_in": int(DEVICE_CODE_TTL.total_seconds()),
-            "interval": POLL_INTERVAL,
-        },
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-async def _pending_by_user_code(session: AsyncSession, user_code: str) -> DeviceAuthorization:
-    auth = await session.scalar(
-        select(DeviceAuthorization).where(
-            DeviceAuthorization.userCode == _normalize_user_code(user_code)
-        )
-    )
-    if not auth or _utc(auth.expiresAt) < datetime.now(timezone.utc):
-        raise HTTPException(404, "Code not found or expired — run the installer again")
-    return auth
-
-
-@router.get("/api/device")
-async def get_device_request(
-    user_code: str,
-    user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-):
-    auth = await _pending_by_user_code(session, user_code)
-    return {
-        "user_code": _format_user_code(auth.userCode),
-        "device_name": auth.deviceName,
-        "status": auth.status,
-        "expires_at": auth.expiresAt,
-    }
-
-
-class DeviceDecision(BaseModel):
-    user_code: str
-    approve: bool
-
-
-@router.post("/api/device")
-async def decide_device_request(
-    body: DeviceDecision,
-    user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-):
-    auth = await _pending_by_user_code(session, body.user_code)
-    if auth.status != "pending":
-        raise HTTPException(409, f"This code was already {auth.status}")
-    auth.status = "approved" if body.approve else "denied"
-    auth.clerkUserId = user["sub"] if body.approve else None
-    await session.commit()
-    return {"status": auth.status}
-
-
-async def device_code_grant(session: AsyncSession, device_code: str | None) -> JSONResponse:
-    if not device_code:
-        return _oauth_error("invalid_request", "device_code required")
-    auth = await session.scalar(
-        select(DeviceAuthorization).where(DeviceAuthorization.deviceCodeHash == _hash(device_code))
-    )
-    if not auth:
-        return _oauth_error("invalid_grant", "Unknown device_code")
-
-    now = datetime.now(timezone.utc)
-    if _utc(auth.expiresAt) < now:
-        await session.delete(auth)
-        await session.commit()
-        return _oauth_error("expired_token")
-    if auth.status == "denied":
-        await session.delete(auth)
-        await session.commit()
-        return _oauth_error("access_denied")
-    if auth.status == "pending":
-        too_fast = auth.lastPolledAt and now - _utc(auth.lastPolledAt) < timedelta(
-            seconds=POLL_INTERVAL - 1
-        )
-        auth.lastPolledAt = now
-        await session.commit()
-        return _oauth_error("slow_down" if too_fast else "authorization_pending")
-
-    clerk_user_id = auth.clerkUserId
-    device_name = auth.deviceName
-    await session.delete(auth)
-    return await issue_session(session, clerk_user_id, f"Claude Code hook · {device_name}")
 
 
 async def issue_session(

@@ -15,7 +15,7 @@ from app.config import settings
 from app.db import get_session
 from app.deps import get_current_user
 from app.models import McpToken, OAuthClient, OAuthCode
-from app.routes.device import DEVICE_GRANT, device_code_grant, issue_session, refresh_token_grant
+from app.routes.sessions import issue_session, refresh_token_grant
 
 router = APIRouter(tags=["oauth"])
 
@@ -40,9 +40,8 @@ async def oauth_metadata():
         "token_endpoint": f"{base}/oauth/token",
         "registration_endpoint": f"{base}/oauth/register",
         "response_types_supported": ["code"],
-        "device_authorization_endpoint": f"{base}/oauth/device_authorization",
         "revocation_endpoint": f"{base}/oauth/revoke",
-        "grant_types_supported": ["authorization_code", DEVICE_GRANT, "refresh_token"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
         "scopes_supported": ["mcp"],
@@ -157,12 +156,9 @@ async def token_exchange(
     redirect_uri: str | None = Form(default=None),
     client_id: str | None = Form(default=None),
     code_verifier: str | None = Form(default=None),
-    device_code: str | None = Form(default=None),
     refresh_token: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
 ):
-    if grant_type == DEVICE_GRANT:
-        return await device_code_grant(session, device_code)
     if grant_type == "refresh_token":
         return await refresh_token_grant(session, refresh_token, client_id)
     if grant_type != "authorization_code":

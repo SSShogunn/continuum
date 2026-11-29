@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -12,6 +12,8 @@ from app.jwt import mint_mcp_token
 from app.models import McpToken
 
 router = APIRouter(prefix="/api/tokens", tags=["tokens"])
+
+TOKEN_TTL = timedelta(days=365)
 
 
 class MintRequest(BaseModel):
@@ -27,7 +29,7 @@ async def mint_token(
     clerk_user_id = user["sub"]
 
     jti = str(uuid.uuid4())
-    raw_jwt = mint_mcp_token(clerk_user_id, jti)
+    raw_jwt = mint_mcp_token(clerk_user_id, jti, int(TOKEN_TTL.total_seconds()))
 
     token = McpToken(clerkUserId=clerk_user_id, label=body.label, jti=jti)
     session.add(token)
@@ -41,28 +43,6 @@ async def mint_token(
         # Returned once only — never stored, never shown again
         "token": raw_jwt,
     }
-
-
-@router.get("")
-async def list_tokens(
-    user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-):
-    result = await session.execute(
-        select(McpToken)
-        .where(McpToken.clerkUserId == user["sub"], McpToken.clientId.is_(None))
-        .order_by(McpToken.createdAt.desc())
-    )
-    return [
-        {
-            "id": t.id,
-            "label": t.label,
-            "createdAt": t.createdAt,
-            "revokedAt": t.revokedAt,
-            "lastUsedAt": t.lastUsedAt,
-        }
-        for t in result.scalars()
-    ]
 
 
 @router.delete("/{token_id}")
