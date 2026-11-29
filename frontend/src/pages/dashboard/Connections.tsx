@@ -5,11 +5,10 @@ import { maskSecret } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
-import { Separator } from "@/components/ui/separator";
 import { Page, Section } from "@/components/page";
 import { ErrorState } from "@/components/states";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ChevronDown, Plug } from "lucide-react";
+import { Plug } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -18,12 +17,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface Connection {
   client_id: string;
@@ -34,42 +27,69 @@ interface Connection {
 }
 
 const MCP_URL = import.meta.env.VITE_CONTINUUM_MCP_URL || "https://continuum-mcp.sshogunn.org";
-const CLAUDE_CODE_CONNECT_COMMAND = `claude mcp add --transport http continuum ${MCP_URL}/mcp`;
+const PLUGIN_COMMANDS = [
+  "/plugin marketplace add SSShogunn/continuum",
+  "/plugin install continuum@continuum",
+];
 
-type InstallPlatform = "unix" | "windows";
-
-function detectPlatform(): InstallPlatform {
-  const hint =
-    (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ??
-    navigator.userAgent;
-  return /win/i.test(hint) ? "windows" : "unix";
-}
-
-function GettingStarted() {
+function CopyRow({ value, display = value }: { value: string; display?: string }) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
-    await navigator.clipboard.writeText(CLAUDE_CODE_CONNECT_COMMAND);
+    await navigator.clipboard.writeText(value);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
 
   return (
+    <div className="flex items-center gap-2">
+      <code className="flex-1 text-xs break-all bg-muted rounded p-3 font-mono">{display}</code>
+      <Button onClick={copy} variant="outline" size="sm">
+        {copied ? "Copied!" : "Copy"}
+      </Button>
+    </div>
+  );
+}
+
+interface GettingStartedProps {
+  newToken: string | null;
+  minting: boolean;
+  mintError: string | null;
+  onMint: () => void;
+}
+
+function GettingStarted({ newToken, minting, mintError, onMint }: GettingStartedProps) {
+  return (
     <Section title="Getting started">
       <div className="space-y-3">
         <Card>
-          <CardContent className="space-y-2">
+          <CardContent className="space-y-4">
             <p className="font-medium text-sm">Claude Code</p>
-            <p className="text-muted-foreground text-xs">
-              Run this in a terminal — it opens a browser to sign in and connect:
-            </p>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 text-xs break-all bg-muted rounded p-3 font-mono">
-                {CLAUDE_CODE_CONNECT_COMMAND}
-              </code>
-              <Button onClick={copy} variant="outline" size="sm">
-                {copied ? "Copied!" : "Copy"}
-              </Button>
+            <div className="space-y-2">
+              <p className="text-muted-foreground text-xs">1. Create a token for the plugin.</p>
+              {newToken ? (
+                <>
+                  <CopyRow value={newToken} display={maskSecret(newToken)} />
+                  <p className="text-muted-foreground text-xs">
+                    Copy it now — it won&apos;t be shown again after you leave this page. It
+                    expires after one year.
+                  </p>
+                </>
+              ) : (
+                <Button onClick={onMint} disabled={minting} size="sm">
+                  {minting ? "Creating…" : "Create token"}
+                </Button>
+              )}
+              {mintError && <p className="text-destructive text-xs font-mono">{mintError}</p>}
+            </div>
+            <div className="space-y-2">
+              <p className="text-muted-foreground text-xs">
+                2. Run these in Claude Code, and paste the token when asked. Requires Node 18 or
+                newer.
+              </p>
+              {PLUGIN_COMMANDS.map((command) => (
+                <CopyRow key={command} value={command} />
+              ))}
             </div>
           </CardContent>
         </Card>
@@ -93,7 +113,6 @@ interface ManualToken {
   createdAt: string;
   revokedAt: string | null;
   lastUsedAt: string | null;
-  kind: "device" | "manual";
 }
 
 function clientLabel(conn: Connection) {
@@ -117,9 +136,6 @@ export default function ConnectionsPage() {
   const [newToken, setNewToken] = useState<string | null>(null);
   const [minting, setMinting] = useState(false);
   const [mintError, setMintError] = useState<string | null>(null);
-  const [setupOpen, setSetupOpen] = useState(false);
-  const [installPlatform, setInstallPlatform] = useState<InstallPlatform>(detectPlatform);
-  const [installCopied, setInstallCopied] = useState(false);
 
   useEffect(() => {
     api
@@ -172,11 +188,11 @@ export default function ConnectionsPage() {
     try {
       const data = await api.post<{ token: string; id: string; label: string; createdAt: string }>(
         "/api/tokens",
-        { label: `Token · ${new Date().toLocaleDateString()}` }
+        { label: `Plugin token · ${new Date().toLocaleDateString()}` }
       );
       setNewToken(data.token);
       setManualTokens((prev) =>
-        ([{ id: data.id, label: data.label, createdAt: data.createdAt, revokedAt: null, lastUsedAt: null, kind: "manual" }] as ManualToken[]).concat(prev)
+        ([{ id: data.id, label: data.label, createdAt: data.createdAt, revokedAt: null, lastUsedAt: null }] as ManualToken[]).concat(prev)
       );
       refreshOnboarding();
     } catch (e) {
@@ -184,23 +200,6 @@ export default function ConnectionsPage() {
     } finally {
       setMinting(false);
     }
-  }
-
-  function installCommand(os: InstallPlatform, token: string | null) {
-    if (!token) {
-      return os === "windows"
-        ? `irm ${MCP_URL}/install_hook.js | node -`
-        : `curl -fsSL ${MCP_URL}/install_hook.js | node`;
-    }
-    return os === "windows"
-      ? `$env:CONTINUUM_TOKEN="${token}"; irm ${MCP_URL}/install_hook.js | node -`
-      : `curl -fsSL ${MCP_URL}/install_hook.js | CONTINUUM_TOKEN=${token} node`;
-  }
-
-  async function copyInstallCommand() {
-    await navigator.clipboard.writeText(installCommand(installPlatform, newToken));
-    setInstallCopied(true);
-    setTimeout(() => setInstallCopied(false), 2000);
   }
 
   async function confirmRevoke() {
@@ -217,7 +216,7 @@ export default function ConnectionsPage() {
     }
   }
 
-  const devices = manualTokens.filter((t) => !t.revokedAt);
+  const activeTokens = manualTokens.filter((t) => !t.revokedAt);
 
   return (
     <>
@@ -228,75 +227,26 @@ export default function ConnectionsPage() {
         width="narrow"
       >
         <div className="space-y-10">
-        <GettingStarted />
+        <GettingStarted
+          newToken={newToken}
+          minting={minting}
+          mintError={mintError}
+          onMint={mintToken}
+        />
 
         <Section title="Auto-context">
           <Card>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between gap-4">
-                <p className="text-muted-foreground text-sm">
-                  Adds relevant memory to every message automatically, so you don&apos;t have to
-                  ask for it.
-                </p>
-                <Switch
-                  aria-label="Auto-context"
-                  checked={hookEnabled ?? true}
-                  disabled={hookEnabled === null || hookToggling}
-                  onCheckedChange={toggleHookEnabled}
-                />
-              </div>
-              <Collapsible open={setupOpen} onOpenChange={setSetupOpen}>
-                <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 text-left text-sm font-medium hover:text-primary">
-                  Set up for Claude Code
-                  <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180" />
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <div className="space-y-3 pt-3">
-                    <Separator />
-                    <Tabs
-                      value={installPlatform}
-                      onValueChange={(value) => {
-                        setInstallPlatform(value as InstallPlatform);
-                        setInstallCopied(false);
-                      }}
-                      className="space-y-3"
-                    >
-                      <TabsList>
-                        <TabsTrigger value="unix">macOS / Linux</TabsTrigger>
-                        <TabsTrigger value="windows">Windows</TabsTrigger>
-                      </TabsList>
-                      {(["unix", "windows"] as const).map((os) => (
-                        <TabsContent key={os} value={os} className="space-y-3">
-                          <code className="block text-xs break-all rounded border border-border bg-muted/40 p-3 font-mono">
-                            {installCommand(os, newToken && maskSecret(newToken))}
-                          </code>
-                          <Button onClick={copyInstallCommand} variant="outline" size="sm">
-                            {installCopied ? "Copied!" : "Copy command"}
-                          </Button>
-                        </TabsContent>
-                      ))}
-                      <p className="text-muted-foreground text-xs">
-                        {installPlatform === "windows"
-                          ? "Run it in PowerShell. Requires Node 18 or newer."
-                          : "Run it in a terminal. Requires Node 18 or newer."}{" "}
-                        {newToken
-                          ? "Use the copy button — your token is hidden above."
-                          : "It shows a code to approve in your browser — no token to paste."}
-                      </p>
-                    </Tabs>
-                    {!newToken && (
-                      <div className="space-y-2">
-                        <Button onClick={mintToken} disabled={minting} variant="ghost" size="sm" className="px-0 text-muted-foreground">
-                          {minting ? "Generating…" : "No browser on that machine? Use a token instead"}
-                        </Button>
-                        {mintError && (
-                          <p className="text-destructive text-xs font-mono">{mintError}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
+            <CardContent className="flex items-center justify-between gap-4">
+              <p className="text-muted-foreground text-sm">
+                Lets the Claude Code plugin add relevant memory to every message and save facts
+                from your sessions.
+              </p>
+              <Switch
+                aria-label="Auto-context"
+                checked={hookEnabled ?? true}
+                disabled={hookEnabled === null || hookToggling}
+                onCheckedChange={toggleHookEnabled}
+              />
             </CardContent>
           </Card>
         </Section>
@@ -338,22 +288,21 @@ export default function ConnectionsPage() {
           )}
         </Section>
 
-        {!loading && !error && devices.length > 0 && (
-          <Section title="Signed-in devices">
+        {!loading && !error && activeTokens.length > 0 && (
+          <Section title="Tokens">
             <div className="space-y-2">
-              {devices.map((device) => (
-                <Card key={device.id}>
+              {activeTokens.map((token) => (
+                <Card key={token.id}>
                   <CardContent className="flex items-center justify-between">
                     <div>
-                      <p className="font-medium text-sm">{device.label}</p>
+                      <p className="font-medium text-sm">{token.label}</p>
                       <p className="text-muted-foreground text-xs mt-1">
-                        {device.kind === "device" ? "Signed in" : "Created"}{" "}
-                        {new Date(device.createdAt).toLocaleDateString()} · Last used{" "}
-                        {device.lastUsedAt ? new Date(device.lastUsedAt).toLocaleString() : "never"}
+                        Created {new Date(token.createdAt).toLocaleDateString()} · Last used{" "}
+                        {token.lastUsedAt ? new Date(token.lastUsedAt).toLocaleString() : "never"}
                       </p>
                     </div>
-                    <Button variant="destructive" size="sm" onClick={() => setPendingRevoke(device)}>
-                      {device.kind === "device" ? "Sign out" : "Revoke"}
+                    <Button variant="destructive" size="sm" onClick={() => setPendingRevoke(token)}>
+                      Revoke
                     </Button>
                   </CardContent>
                 </Card>
@@ -387,16 +336,16 @@ export default function ConnectionsPage() {
       <Dialog open={pendingRevoke !== null} onOpenChange={(open) => !open && setPendingRevoke(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Sign out device?</DialogTitle>
+            <DialogTitle>Revoke token?</DialogTitle>
             <DialogDescription>
-              Sign out &quot;{pendingRevoke?.label}&quot;? Its hooks stop working within an hour. Run
-              the installer on that machine again to sign it back in.
+              Revoke &quot;{pendingRevoke?.label}&quot;? Anything using it stops working within a
+              minute.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPendingRevoke(null)}>Cancel</Button>
             <Button variant="destructive" onClick={confirmRevoke} disabled={revoking}>
-              {revoking ? "Signing out…" : "Sign out"}
+              {revoking ? "Revoking…" : "Revoke"}
             </Button>
           </DialogFooter>
         </DialogContent>

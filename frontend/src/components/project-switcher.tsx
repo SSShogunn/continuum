@@ -35,7 +35,7 @@ export function ProjectSwitcher() {
         ))}
         {projects.length === 0 && (
           <p className="px-2 py-1.5 text-xs text-muted-foreground">
-            Projects appear once the hooks run inside a git repo.
+            Projects appear once the plugin runs inside a git repo.
           </p>
         )}
       </DropdownMenuContent>

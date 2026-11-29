@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ContinuumMark } from "@/components/continuum-mark";
 import { AUTHOR_NAME, AUTHOR_URL, BuiltBy } from "@/components/built-by";
 
-const LAST_UPDATED = "October 28, 2026";
+const LAST_UPDATED = "November 29, 2026";
 const REPO_URL = "https://github.com/SSShogunn/continuum";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -62,15 +62,21 @@ export default function Privacy() {
               extracted from your memories, and the one-sentence facts that link them.
             </p>
             <p>
-              <strong>Project details.</strong> When the Claude Code hooks are installed, the git
-              remote URL or folder name of the repository you are working in, used to file memories
-              under the right project.
+              <strong>Project details.</strong> When the Claude Code plugin is installed, the git
+              remote URL and folder path of the repository you are working in, used to file
+              memories under the right project.
             </p>
             <p>
-              <strong>Session captures.</strong> If session capture is on, the hooks send the
+              <strong>Prompts.</strong> The plugin sends each prompt, with a few recent turns of the
+              conversation, so relevant memory can be added to it. The first 200 characters of the
+              prompt appear in your activity log.
+            </p>
+            <p>
+              <strong>Session captures.</strong> If session capture is on, the plugin sends the
               recent conversation from a Claude Code session so durable facts can be pulled out of
               it. The transcript is processed and discarded; only the facts extracted from it are
-              kept, as memories or pending suggestions.
+              kept, as memories. Before sending prompts or transcripts, the plugin removes common
+              password and key patterns. It cannot recognise every secret.
             </p>
             <p>
               <strong>Activity logs.</strong> Each tool call your clients make: the tool name, its
@@ -78,8 +84,8 @@ export default function Privacy() {
               Usage and Activity pages, and are deleted automatically after 30 days.
             </p>
             <p>
-              <strong>Connections.</strong> The AI clients and devices you have authorised, and the
-              tokens that let them reach your memory.
+              <strong>Connections.</strong> The AI clients you have authorised, and the tokens that
+              let them reach your memory.
             </p>
           </Section>
 
@@ -139,20 +145,10 @@ export default function Privacy() {
 
           <Section title="Security">
             <p>
-              Connections use HTTPS, AI clients sign in through OAuth with PKCE, and every device
-              gets its own revocable session. No system is perfectly secure, so avoid storing
-              secrets such as passwords or API keys as memories.
-            </p>
-          </Section>
-
-          <Section title="Running it yourself">
-            <p>
-              Continuum is open source under the MIT license. If you would rather keep everything on
-              your own hardware, you can{" "}
-              <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                self-host it
-              </a>
-              ; this policy then does not apply.
+              Connections use HTTPS. AI clients sign in through OAuth with PKCE or with a token
+              you create, which expires after one year. Both can be revoked at any time. No system
+              is perfectly secure, so avoid storing secrets such as passwords or API keys as
+              memories.
             </p>
           </Section>
 
