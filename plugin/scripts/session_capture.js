@@ -3,8 +3,10 @@
 
 const fs = require("fs");
 const path = require("path");
+const { spawn } = require("child_process");
 const { USER_DIR, apiToken, disabled, post, projectFields, runHook, turnsOf } = require("./lib");
 
+const BACKGROUND_FLAG = "--background";
 const CAPTURE_STATE_DIR = path.join(process.env.CLAUDE_PLUGIN_DATA || USER_DIR, "capture-state");
 const TIMEOUT_MS = 10000;
 const TURN_CHARS = 4000;
@@ -52,7 +54,7 @@ function pruneState() {
   } catch {}
 }
 
-runHook(async (data) => {
+async function capture(data) {
   const token = apiToken();
   if (!token || disabled("capture-disabled")) return;
 
@@ -75,4 +77,23 @@ runHook(async (data) => {
     else saveCapturedLines(sessionId, lineCount);
   }
   pruneState();
-});
+}
+
+function captureInBackground(data) {
+  spawn(process.execPath, [__filename, BACKGROUND_FLAG, JSON.stringify(data)], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  }).unref();
+}
+
+if (process.argv[2] === BACKGROUND_FLAG) {
+  capture(JSON.parse(process.argv[3]))
+    .catch(() => {})
+    .finally(() => process.exit(0));
+} else {
+  runHook(async (data) => {
+    if (data.hook_event_name === "PreCompact") await capture(data);
+    else captureInBackground(data);
+  });
+}

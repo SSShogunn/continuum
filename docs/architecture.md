@@ -151,6 +151,9 @@ preferences, standing rules, project state) and saves them directly.
   session's last successful capture (offset in the plugin's data folder, `capture-state/`). Long sessions are
   captured piece by piece instead of only their last 40k chars. Injected text (`isMeta`,
   `<command-…>`/`<system-reminder>` wrappers) is skipped so the extractor isn't fed its own memories.
+- **Background upload at session end.** Claude Code gives `SessionEnd` hooks from a plugin only
+  1.5 seconds by default, so the hook hands the upload to a detached process and exits at once.
+  `PreCompact` uploads before the hook exits.
 - **Scoped per fact.** The extractor marks each candidate `global` (true in every project) or
   `project` (about this repo) and gives it a category. With no project detected, project facts
   are dropped rather than filed as global. Capture never creates an always-on rule: a new rule is

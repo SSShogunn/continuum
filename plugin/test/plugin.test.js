@@ -15,6 +15,8 @@ const { version: VERSION } = require("../.claude-plugin/plugin.json");
 let server;
 let url;
 let status;
+let replyDelay;
+let replies = 0;
 const requests = [];
 let releaseTag;
 let releaseStatus;
@@ -33,7 +35,10 @@ before(async () => {
     req.on("end", () => {
       requests.push({ path: req.url, body: JSON.parse(body), headers: req.headers });
       res.statusCode = status;
-      res.end(JSON.stringify(req.url === "/hook/context" ? { context: "CTX" } : { queued: true }));
+      setTimeout(() => {
+        replies += 1;
+        res.end(JSON.stringify(req.url === "/hook/context" ? { context: "CTX" } : { queued: true }));
+      }, replyDelay);
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -44,9 +49,16 @@ beforeEach(() => {
   requests.length = 0;
   releaseChecks.length = 0;
   status = 200;
+  replyDelay = 0;
+  replies = 0;
   releaseStatus = 200;
   releaseTag = `v${VERSION}`;
 });
+
+async function until(done) {
+  for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(done(), "background capture did not finish");
+}
 
 function home() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "continuum-plugin-"));
@@ -126,7 +138,7 @@ test("nothing is sent without a token or when disabled", async () => {
   fs.mkdirSync(path.join(h, ".continuum"));
   fs.writeFileSync(path.join(h, ".continuum", "capture-disabled"), "");
   const file = transcript(h, [say("user", "x".repeat(800))]);
-  await run("session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s1", transcript_path: file });
+  await run("session_capture.js", h, { hook_event_name: "PreCompact", session_id: "s1", transcript_path: file });
   fs.writeFileSync(path.join(h, ".continuum", "hook-disabled"), "");
   await run("context_inject.js", h, prompt);
   assert.strictEqual(requests.length, 0);
@@ -230,10 +242,21 @@ test("capture is incremental across PreCompact and cleans up at SessionEnd", asy
 
   fs.appendFileSync(file, JSON.stringify(say("user", `also redis for queues ${long}`)) + "\n");
   await run("session_capture.js", h, { ...input, hook_event_name: "SessionEnd" });
+  await until(() => !fs.existsSync(state));
   assert.strictEqual(requests.length, 2);
   assert.match(requests[1].body.transcript, /redis for queues/);
   assert.doesNotMatch(requests[1].body.transcript, /postgres/);
-  assert.ok(!fs.existsSync(state));
+});
+
+test("session end returns before the server answers, and the upload still completes", async () => {
+  replyDelay = 2000;
+  const h = home();
+  const file = transcript(h, [say("user", "x".repeat(800))]);
+  const result = await run("session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s6", transcript_path: file });
+  assert.deepStrictEqual(result, { code: 0, out: "" });
+  assert.strictEqual(replies, 0);
+  await until(() => replies === 1);
+  assert.strictEqual(requests[0].body.session_id, "s6");
 });
 
 test("a failed capture is retried from the same place", async () => {
@@ -254,7 +277,7 @@ test("secrets never leave the machine", async () => {
   const file = transcript(h, [say("user", `the key is ${secret} ${"x".repeat(800)}`)]);
   await run("context_inject.js", h, { ...prompt, prompt: `check ${secret}`, transcript_path: file });
   await run("session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s4", transcript_path: file });
-  assert.strictEqual(requests.length, 2);
+  await until(() => requests.length === 2);
   assert.doesNotMatch(JSON.stringify(requests.map((r) => r.body)), new RegExp(secret));
 });
 
@@ -329,6 +352,7 @@ test("session capture sends the same project fields", async () => {
   const repo = gitRepo(h, "shop", "git@github.com:me/shop.git");
   const file = transcript(h, [say("user", "we decided to use postgres " + "x".repeat(600))]);
   await run("session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s5", transcript_path: file, cwd: repo });
+  await until(() => requests.length === 1);
   assert.strictEqual(requests[0].body.repo_root, repo);
   assert.strictEqual(requests[0].body.git_remote, "git@github.com:me/shop.git");
 });
