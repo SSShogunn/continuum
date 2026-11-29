@@ -51,13 +51,7 @@ How the memory pipeline and plugin work: [docs/architecture.md](docs/architectur
 
 The plugin brings the memory tools, context on every prompt and session capture. Tokens expire
 after one year; passwords and keys matching common patterns are removed before anything is sent.
-
-Used the old `curl | node` installer? Remove it first so memory isn't added twice:
-
-```bash
-curl -fsSL https://github.com/SSShogunn/continuum/releases/download/hooks-latest/uninstall_hook.js | node
-claude mcp remove continuum
-```
+Update steps and version pinning are on the [releases page](https://github.com/SSShogunn/continuum/releases).
 
 ## MCP tools
 
