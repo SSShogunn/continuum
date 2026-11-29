@@ -106,7 +106,7 @@ rules last sent and the memories/facts already surfaced:
 | `.claude-plugin/plugin.json` | version, and the token the user is asked for at install |
 | `.mcp.json` | the memory server, authenticated with that token |
 | `hooks/hooks.json` | which events run which script |
-| `scripts/context_inject.js` | `SessionStart` + `UserPromptSubmit`: calls `/hook/context` |
+| `scripts/context_inject.js` | `SessionStart` + `UserPromptSubmit`: calls `/hook/context`, reports newer releases |
 | `scripts/session_capture.js` | `PreCompact` + `SessionEnd`: calls `/hook/session` |
 | `scripts/lib.js` | secret removal, project detection, server calls |
 
@@ -116,7 +116,13 @@ Claude Code stores the token as a sensitive plugin option and passes it to the h
 reported once at session start.
 
 Claude Code installs and updates the plugin. Users receive a change only when `version` in
-`plugin.json` goes up, which continuous integration enforces.
+`plugin.json` goes up, which continuous integration enforces. Pushing a new version to `main`
+publishes a GitHub release `v<version>` after the checks pass.
+
+When a session starts or resumes, the hook asks GitHub for the latest release, at most once a day,
+and shows the update commands if it is newer than the installed version. It never updates by
+itself, and stays silent if the check fails. Create `~/.continuum/update-check-disabled` to stop
+the check.
 
 Prompts and transcripts have common password and key patterns replaced with `[redacted]` before
 they are sent. This is pattern matching, so it cannot recognise every secret.

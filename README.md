@@ -51,7 +51,8 @@ How the memory pipeline and plugin work: [docs/architecture.md](docs/architectur
 
 The plugin brings the memory tools, context on every prompt and session capture. Tokens expire
 after one year; passwords and keys matching common patterns are removed before anything is sent.
-Update steps and version pinning are on the [releases page](https://github.com/SSShogunn/continuum/releases).
+The plugin tells you at session start when a newer version is out; update steps and version pinning
+are on the [releases page](https://github.com/SSShogunn/continuum/releases).
 
 ## MCP tools
 

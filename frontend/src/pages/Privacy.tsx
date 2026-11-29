@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ContinuumMark } from "@/components/continuum-mark";
 import { AUTHOR_NAME, AUTHOR_URL, BuiltBy } from "@/components/built-by";
 
-const LAST_UPDATED = "November 29, 2026";
+const LAST_UPDATED = "November 30, 2026";
 const REPO_URL = "https://github.com/SSShogunn/continuum";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -116,6 +116,11 @@ export default function Privacy() {
             </p>
             <p>
               <strong>Google Fonts</strong> serves the typefaces used by this site.
+            </p>
+            <p>
+              <strong>GitHub</strong> receives a request from the Claude Code plugin, at most once a
+              day, asking for the latest released version. It carries none of your Continuum data,
+              though like any web request it shows GitHub your IP address.
             </p>
             <p>
               Memories, embeddings, the knowledge graph and activity logs are stored in a database

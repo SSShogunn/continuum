@@ -21,6 +21,8 @@ claude plugin marketplace update continuum
 claude plugin update continuum@continuum
 ```
 
+The plugin shows these commands at session start when a newer version is released, checking GitHub at most once a day. Create `~/.continuum/update-check-disabled` to stop the check, for example on a pinned install.
+
 ## Install exactly this version
 
 If the marketplace is already added, remove it first and have your token ready:
