@@ -33,7 +33,7 @@ export function useApiClient() {
       const res = await fetch(`${BASE_URL}${path}`, { ...init, headers });
 
       if (res.status === 401) {
-        navigate("/sign-in");
+        if (!token) navigate("/sign-in");
         throw new ApiError(401, null);
       }
       if (!res.ok) {

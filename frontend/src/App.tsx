@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { ThemeProvider } from "@/lib/theme-context";
-import { RequireAuth } from "@/components/require-auth";
+import { RequireAuth, RequireGuest } from "@/components/require-auth";
 import { useOnboarding } from "@/lib/onboarding-context";
 import Home from "@/pages/Home";
 import SignIn from "@/pages/SignIn";
@@ -51,8 +51,10 @@ export default function App() {
       <div aria-hidden style={{ display: "none" }} dangerouslySetInnerHTML={{ __html: DESIGN_BRIEF_COMMENT }} />
       <Routes>
         <Route path="/" element={<Home />} />
-        <Route path="/sign-in" element={<SignIn />} />
-        <Route path="/sign-up" element={<SignUp />} />
+        <Route element={<RequireGuest />}>
+          <Route path="/sign-in" element={<SignIn />} />
+          <Route path="/sign-up" element={<SignUp />} />
+        </Route>
         <Route path="/sso-callback" element={<SsoCallback />} />
         <Route path="/oauth-connect" element={<OAuthConnect />} />
         <Route path="/privacy" element={<Privacy />} />

@@ -1,7 +1,8 @@
 import * as React from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useSignIn } from "@clerk/react";
 import { AuthShell } from "@/components/auth-shell";
+import { useRedirectTarget } from "@/lib/redirect-target";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +20,8 @@ function errorMessage(error: AuthError): string {
 
 export default function SignInPage() {
   const { signIn } = useSignIn();
+  const { search } = useLocation();
+  const target = useRedirectTarget();
   const navigate = useNavigate();
 
   const [step, setStep] = React.useState<Step>("identifier");
@@ -36,7 +39,7 @@ export default function SignInPage() {
 
   async function completeIfNeeded() {
     if (signIn.status !== "complete") return false;
-    await signIn.finalize({ navigate: () => navigate("/dashboard") });
+    await signIn.finalize({ navigate: () => navigate(target) });
     return true;
   }
 
@@ -179,7 +182,7 @@ export default function SignInPage() {
     try {
       const { error } = await signIn.sso({
         strategy,
-        redirectUrl: "/dashboard",
+        redirectUrl: target,
         redirectCallbackUrl: "/sso-callback",
       });
       if (error) setNotice(errorMessage(error));
@@ -422,7 +425,7 @@ export default function SignInPage() {
 
         <p className="text-center font-mono text-xs text-muted-foreground">
           Don&apos;t have an account?{" "}
-          <Link to="/sign-up" className="font-semibold text-primary hover:text-primary/80">
+          <Link to={{ pathname: "/sign-up", search }} className="font-semibold text-primary hover:text-primary/80">
             Sign up
           </Link>
         </p>
