@@ -1,0 +1,153 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugin-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@2.1.332
+
+      - name: Validate the marketplace
+        run: claude plugin validate . --strict
+
+      - name: Validate the plugin
+        run: claude plugin validate plugin --strict
+
+      - name: Keep the plugin version in plugin.json only
+        run: jq -e 'all(.plugins[]; has("version") | not)' .claude-plugin/marketplace.json
+
+  plugin-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require a higher version when the plugin changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          manifest=plugin/.claude-plugin/plugin.json
+          if ! git cat-file -e "$BASE:$manifest" 2>/dev/null; then
+            echo "No earlier plugin version to compare with."
+            exit 0
+          fi
+          if git diff --quiet "$BASE...HEAD" -- plugin ':(exclude)plugin/test'; then
+            echo "The plugin has not changed."
+            exit 0
+          fi
+          old=$(git show "$BASE:$manifest" | jq -r .version)
+          new=$(jq -r .version "$manifest")
+          highest=$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)
+          if [ "$old" = "$new" ] || [ "$highest" != "$new" ]; then
+            echo "::error file=$manifest::The plugin changed, so raise its version above $old (found $new)."
+            exit 1
+          fi
+          echo "Plugin version raised from $old to $new."
+
+  plugin-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [18, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Test the plugin
+        run: node --test plugin/test/plugin.test.js
+
+      - name: Test the installer hooks
+        if: matrix.os == 'ubuntu-latest'
+        run: node --test hooks/test/hooks.test.js
+
+  core-mcp:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: continuum
+          POSTGRES_PASSWORD: continuum
+          POSTGRES_DB: continuum
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U continuum -d continuum"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONTINUUM_DATABASE_URL: postgresql://continuum:continuum@127.0.0.1:5432/continuum
+      CONTINUUM_TEST_DATABASE_URL: postgresql://continuum:continuum@127.0.0.1:5432/continuum
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.fastembed-cache
+    defaults:
+      run:
+        working-directory: core-mcp
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - uses: actions/cache@v4
+        with:
+          path: .fastembed-cache
+          key: fastembed-${{ hashFiles('core-mcp/app/memory/embeddings.py') }}
+
+      - run: uv sync --frozen
+
+      - run: uv run alembic upgrade head
+
+      - run: uv run pytest tests
+        env:
+          PYTHONPATH: .
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+
+      - run: pnpm build
