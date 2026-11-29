@@ -12,7 +12,6 @@ from .infra import redis as redis_infra
 from .memory import embeddings, kg, memory, projects, prompt, search, taxonomy
 from .memory.embeddings import embed
 from .memory.hook_session import HookSession
-import httpx
 from dotenv import load_dotenv
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -28,32 +27,6 @@ load_dotenv()
 
 ICON_PATH = Path(__file__).parent / "icons" / "logo.svg"
 
-GITHUB_RELEASES_BASE = "https://github.com/SSShogunn/continuum/releases/download"
-# The bootstraps are the only files a person is ever meant to look at (they're
-# what curl|node / irm|node fetches by hand) — kept on their own release so that
-# page shows just the script, not the payload it silently downloads.
-SCRIPT_RELEASE_BASE = os.environ.get(
-    "CONTINUUM_SCRIPT_RELEASE_BASE", f"{GITHUB_RELEASES_BASE}/hooks-latest"
-).rstrip("/")
-PAYLOAD_RELEASE_BASE = os.environ.get(
-    "CONTINUUM_PAYLOAD_RELEASE_BASE", f"{GITHUB_RELEASES_BASE}/hooks-payload"
-).rstrip("/")
-
-# Node only, as of the rewrite off Python: install_hook.js/uninstall_hook.js
-# are run directly (curl|node / irm|node), the rest are fetched silently by
-# them and by the background updater.
-BOOTSTRAP_SCRIPTS = (
-    "install_hook.js",
-    "uninstall_hook.js",
-)
-PAYLOAD_SCRIPTS = (
-    "continuum_context_inject.js",
-    "continuum_session_capture.js",
-    "continuum_self_update.js",
-)
-PUBLIC_SCRIPTS = BOOTSTRAP_SCRIPTS + PAYLOAD_SCRIPTS
-
-
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
 )
@@ -61,39 +34,13 @@ logger = logging.getLogger("continuum")
 
 
 REVOCATION_POLL_SECONDS = int(os.environ.get("CONTINUUM_REVOCATION_POLL_SECONDS", "30"))
-HOOK_VERSION_POLL_SECONDS = int(os.environ.get("CONTINUUM_HOOK_VERSION_POLL_SECONDS", "300"))
 HOOK_SEEN_TTL_SECONDS = 35 * 24 * 3600
-
-# Set by _poll_latest_hook_version(). None until the first successful poll —
-# _hook_nudge() treats that as "don't know yet" and stays quiet rather than
-# telling everyone they're outdated.
-_latest_hook_version: str | None = None
-
 
 async def _poll_revoked_jtis() -> None:
     while True:
         await auth.flush_token_usage()
         await auth.refresh_revoked_jtis()
         await asyncio.sleep(REVOCATION_POLL_SECONDS)
-
-
-async def _poll_latest_hook_version() -> None:
-    """version.json is stamped with the release commit SHA by
-    .github/workflows/release-hooks.yml onto the same hooks-payload release the
-    hook scripts themselves are served from — so this and what a hook reports
-    in X-Continuum-Hook-Version always come from the same source, with nobody
-    hand-maintaining a version number anywhere."""
-    global _latest_hook_version
-    url = f"{PAYLOAD_RELEASE_BASE}/version.json"
-    while True:
-        try:
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                response = await client.get(url)
-                response.raise_for_status()
-                _latest_hook_version = response.json().get("version")
-        except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("Failed to refresh latest hook version: %r", exc)
-        await asyncio.sleep(HOOK_VERSION_POLL_SECONDS)
 
 
 @asynccontextmanager
@@ -105,17 +52,13 @@ async def lifespan(server: "FastMCP"):
     await embeddings.warm()
     await auth.refresh_revoked_jtis()
     poll_task = asyncio.create_task(_poll_revoked_jtis())
-    hook_version_task = asyncio.create_task(_poll_latest_hook_version())
     try:
         yield {}
     finally:
         poll_task.cancel()
-        hook_version_task.cancel()
         await auth.flush_token_usage()
         with contextlib.suppress(asyncio.CancelledError):
             await poll_task
-        with contextlib.suppress(asyncio.CancelledError):
-            await hook_version_task
         await memory.stop()
         await db.stop()
         await redis_infra.stop()
@@ -204,47 +147,17 @@ async def serve_app_icon(request: Request) -> Response:
     return Response(ICON_PATH.read_bytes(), media_type="image/svg+xml")
 
 
-def _script_route(name: str):
-    """Public, and a redirect rather than a file read: the scripts live in the
-    repo's `hooks/` directory and are published as assets on two rolling
-    GitHub releases (via .github/workflows/release-hooks.yml) — `hooks-latest`
-    for the `install-hook`/`uninstall-hook` bootstraps a person actually runs,
-    `hooks-payload` for the `continuum_*`/`install_hook.py`/`uninstall_hook.py`
-    Python files those bootstraps and the background updater fetch silently.
-    Splitting them keeps the release page a person lands on limited to the
-    script they were told to run, not its implementation. Nothing about the
-    install flow depends on what this container happens to have on disk, and
-    downloads go through GitHub's release CDN rather than raw.githubusercontent.com,
-    which rate-limits under load. These URLs stay flat at the root even though
-    the files sit in a subdirectory — already-installed hooks fetch their own
-    updates through them. Only the hook's credentials are secret, and they
-    never travel through here."""
-    base = SCRIPT_RELEASE_BASE if name in BOOTSTRAP_SCRIPTS else PAYLOAD_RELEASE_BASE
-
-    async def serve_script(request: Request) -> Response:
-        return RedirectResponse(f"{base}/{name}", status_code=302)
-
-    serve_script.__name__ = f"serve_{name.replace('-', '_').replace('.', '_')}"
-    return serve_script
-
-
-for _script_name in PUBLIC_SCRIPTS:
-    mcp.custom_route(f"/{_script_name}", methods=["GET"])(_script_route(_script_name))
-
-
 def _check_internal_secret(request: Request) -> bool:
     secret = os.environ.get("CONTINUUM_INTERNAL_SECRET", "")
     return bool(secret) and request.headers.get("X-Internal-Secret") == secret
 
 
-async def _record_hook_ping(request: Request, clerk_id: str) -> None:
-    """Best-effort: a hook script that just proved it can reach us records the
-    version it's running, so `_hook_nudge` can tell an installed-but-outdated
-    hook apart from one that was never installed at all. Never raises — a
-    Redis hiccup here must not break the hook response it rides along with."""
-    version = request.headers.get("x-continuum-hook-version") or "unknown"
+async def _record_hook_ping(clerk_id: str) -> None:
+    """Best-effort: remembers that this account's hooks reached us, so
+    `_hook_nudge` stays quiet for them. Never raises — a Redis hiccup here must
+    not break the hook response it rides along with."""
     try:
-        await redis_infra.pool().set(f"hookseen:{clerk_id}", version, ex=HOOK_SEEN_TTL_SECONDS)
+        await redis_infra.pool().set(f"hookseen:{clerk_id}", "1", ex=HOOK_SEEN_TTL_SECONDS)
     except Exception:
         logger.exception("Failed to record hook ping for owner=%s", clerk_id)
 
@@ -262,14 +175,9 @@ async def _hook_nudge(clerk_id: str) -> str:
         return ""
     if seen is None:
         return (
-            "\n\n[Continuum: no auto-context hook detected for this account. Tell the user they "
-            "can install one for automatic memory injection and session capture — instructions "
-            "are on the dashboard's Connections page.]"
-        )
-    if _latest_hook_version and seen.decode() != _latest_hook_version:
-        return (
-            "\n\n[Continuum: the installed hook is outdated. Tell the user to run /continuum-update "
-            "to refresh it.]"
+            "\n\n[Continuum: no auto-context hook detected for this account. Tell the user the "
+            "Continuum plugin for Claude Code adds automatic memory injection and session capture "
+            "— setup is on the dashboard's Connections page.]"
         )
     return ""
 
@@ -293,14 +201,9 @@ async def oauth_discovery(request: Request) -> Response:
             "authorization_endpoint": f"{backend}/oauth/authorize",
             "token_endpoint": f"{backend}/oauth/token",
             "registration_endpoint": f"{backend}/oauth/register",
-            "device_authorization_endpoint": f"{backend}/oauth/device_authorization",
             "revocation_endpoint": f"{backend}/oauth/revoke",
             "response_types_supported": ["code"],
-            "grant_types_supported": [
-                "authorization_code",
-                "urn:ietf:params:oauth:grant-type:device_code",
-                "refresh_token",
-            ],
+            "grant_types_supported": ["authorization_code", "refresh_token"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
             "scopes_supported": ["mcp"],
@@ -383,8 +286,7 @@ async def _hook_project(owner: str, body: dict) -> str:
         return await projects.ensure(owner, body["project"])
     if body.get("git_remote") or body.get("repo_root"):
         return await projects.resolve(owner, body.get("git_remote"), body.get("repo_root"))
-    legacy = body.get("workspace") or ""
-    return await projects.ensure(owner, legacy) if legacy and legacy != "default" else ""
+    return ""
 
 
 @mcp.custom_route("/hook/context", methods=["POST"])
@@ -403,7 +305,7 @@ async def hook_context(request: Request) -> Response:
     access_token = await _jwt_verifier.verify_token(authz[7:].strip())
     if access_token is None:
         return JSONResponse({"error": "Invalid or expired token"}, status_code=401)
-    await _record_hook_ping(request, access_token.client_id)
+    await _record_hook_ping(access_token.client_id)
     if not await memory.get_hook_context_enabled(access_token.client_id):
         return JSONResponse({"context": None})
 
@@ -471,7 +373,7 @@ async def hook_session(request: Request) -> Response:
     access_token = await _jwt_verifier.verify_token(authz[7:].strip())
     if access_token is None:
         return JSONResponse({"error": "Invalid or expired token"}, status_code=401)
-    await _record_hook_ping(request, access_token.client_id)
+    await _record_hook_ping(access_token.client_id)
     if not await memory.get_hook_context_enabled(access_token.client_id):
         return JSONResponse({"queued": False})
 
