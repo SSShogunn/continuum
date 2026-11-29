@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "continuum": {
+      "type": "http",
+      "url": "${CONTINUUM_MCP_URL:-https://continuum-mcp.sshogunn.org}/mcp",
+      "headers": { "Authorization": "Bearer ${user_config.api_token}" }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "continuum",
+  "description": "Persistent memory for AI agents",
+  "owner": { "name": "Aman Singh" },
+  "plugins": [
+    {
+      "name": "continuum",
+      "source": "./plugin",
+      "description": "Persistent memory for Claude Code: memory tools, context on every prompt and session capture"
+    }
+  ]
+}

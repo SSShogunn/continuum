@@ -1,0 +1,19 @@
+{
+  "name": "continuum",
+  "version": "0.1.0",
+  "description": "Persistent memory for Claude Code: memory tools, context on every prompt and session capture",
+  "author": { "name": "Aman Singh" },
+  "homepage": "https://continuum.sshogunn.org",
+  "repository": "https://github.com/SSShogunn/continuum",
+  "license": "MIT",
+  "privacyPolicyUrl": "https://continuum.sshogunn.org/privacy",
+  "userConfig": {
+    "api_token": {
+      "type": "string",
+      "title": "Continuum token",
+      "description": "Create it on the Connections page at https://continuum.sshogunn.org",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}
