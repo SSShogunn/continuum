@@ -2,12 +2,19 @@
 "use strict";
 
 const fs = require("fs");
-const { apiToken, disabled, post, projectFields, redact, runHook, turnsOf } = require("./lib");
+const path = require("path");
+const { USER_DIR, apiToken, disabled, post, projectFields, redact, runHook, turnsOf } = require("./lib");
+const { version: INSTALLED_VERSION } = require("../.claude-plugin/plugin.json");
 
 const TIMEOUT_MS = 3000;
 const RECENT_TURNS = 6;
 const RECENT_TURN_CHARS = 600;
 const RECENT_TOTAL_CHARS = 2000;
+const RELEASES_URL =
+  process.env.CONTINUUM_RELEASES_URL || "https://api.github.com/repos/SSShogunn/continuum/releases/latest";
+const UPDATE_TIMEOUT_MS = 1500;
+const UPDATE_INTERVAL_MS = 24 * 3600 * 1000;
+const UPDATE_CACHE = path.join(process.env.CLAUDE_PLUGIN_DATA || USER_DIR, "update-check.json");
 
 const REJECTED_MESSAGE =
   "Continuum: your token was rejected, so memory context and session capture are paused. " +
@@ -26,6 +33,47 @@ function recentTurns(transcriptPath) {
     .map((turn) => turn.text)
     .join("\n")
     .slice(-RECENT_TOTAL_CHARS);
+}
+
+function isNewer(candidate, current) {
+  const [a, b] = [candidate, current].map((version) => version.split(".").map(Number));
+  const differs = a.findIndex((part, i) => part !== b[i]);
+  return differs !== -1 && a[differs] > b[differs];
+}
+
+async function latestVersion() {
+  let cache = {};
+  try {
+    cache = JSON.parse(fs.readFileSync(UPDATE_CACHE, "utf-8")) || {};
+  } catch {}
+  if (Math.abs(Date.now() - cache.checkedAt) < UPDATE_INTERVAL_MS) return cache.latest || "";
+
+  const next = { checkedAt: Date.now(), latest: cache.latest || "" };
+  try {
+    const response = await fetch(RELEASES_URL, {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "continuum-plugin" },
+      signal: AbortSignal.timeout(UPDATE_TIMEOUT_MS),
+    });
+    const tag = response.ok ? String((await response.json()).tag_name) : "";
+    const released = tag.match(/^v(\d+\.\d+\.\d+)$/);
+    if (released) next.latest = released[1];
+  } catch {}
+  try {
+    fs.mkdirSync(path.dirname(UPDATE_CACHE), { recursive: true });
+    fs.writeFileSync(UPDATE_CACHE, JSON.stringify(next), "utf-8");
+  } catch {}
+  return next.latest;
+}
+
+async function updateNotice(source) {
+  if (!["startup", "resume"].includes(source) || disabled("update-check-disabled")) return "";
+  const latest = await latestVersion();
+  if (!latest || !isNewer(latest, INSTALLED_VERSION)) return "";
+  return (
+    `Continuum ${latest} is available (you have ${INSTALLED_VERSION}). To update, run ` +
+    `"claude plugin marketplace update continuum" and "claude plugin update continuum@continuum", ` +
+    "then restart Claude Code."
+  );
 }
 
 runHook(async (data) => {
@@ -48,15 +96,15 @@ runHook(async (data) => {
     if (recent) payload.recent = recent;
   }
 
-  const result = await post("/hook/context", token, payload, TIMEOUT_MS);
-  if (result.status === 401 && event === "SessionStart") {
-    process.stdout.write(JSON.stringify({ systemMessage: REJECTED_MESSAGE }) + "\n");
-    return;
-  }
+  const [result, notice] = await Promise.all([
+    post("/hook/context", token, payload, TIMEOUT_MS).catch(() => ({})),
+    event === "SessionStart" ? updateNotice(data.source || "startup") : "",
+  ]);
+  const output = {};
+  const rejected = result.status === 401 && event === "SessionStart" ? REJECTED_MESSAGE : "";
+  const messages = [rejected, notice].filter(Boolean);
+  if (messages.length) output.systemMessage = messages.join("\n");
   const context = result.body && result.body.context;
-  if (context) {
-    process.stdout.write(
-      JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: context } }) + "\n"
-    );
-  }
+  if (context) output.hookSpecificOutput = { hookEventName: event, additionalContext: context };
+  if (Object.keys(output).length) process.stdout.write(JSON.stringify(output) + "\n");
 });

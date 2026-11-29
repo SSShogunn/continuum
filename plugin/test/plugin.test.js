@@ -10,14 +10,24 @@ const { spawn } = require("child_process");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const { redact } = require("../scripts/lib");
+const { version: VERSION } = require("../.claude-plugin/plugin.json");
 
 let server;
 let url;
 let status;
 const requests = [];
+let releaseTag;
+let releaseStatus;
+const releaseChecks = [];
 
 before(async () => {
   server = http.createServer((req, res) => {
+    if (req.method === "GET") {
+      releaseChecks.push(req.headers);
+      res.statusCode = releaseStatus;
+      res.end(JSON.stringify({ tag_name: releaseTag }));
+      return;
+    }
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
@@ -32,7 +42,10 @@ before(async () => {
 after(() => server.close());
 beforeEach(() => {
   requests.length = 0;
+  releaseChecks.length = 0;
   status = 200;
+  releaseStatus = 200;
+  releaseTag = `v${VERSION}`;
 });
 
 function home() {
@@ -47,6 +60,7 @@ function run(script, homeDir, input, extraEnv = {}) {
         HOME: homeDir,
         USERPROFILE: homeDir,
         CONTINUUM_MCP_URL: url,
+        CONTINUUM_RELEASES_URL: `${url}/releases/latest`,
         CONTINUUM_PROJECT: "",
         CLAUDE_PLUGIN_DATA: path.join(homeDir, "data"),
         CLAUDE_PLUGIN_OPTION_API_TOKEN: "tok",
@@ -125,6 +139,66 @@ test("a rejected token is reported at session start only, and never blocks", asy
   assert.deepStrictEqual(during, { code: 0, out: "" });
   const start = await run("context_inject.js", h, { hook_event_name: "SessionStart", session_id: "s1", cwd: "/x" });
   assert.match(JSON.parse(start.out).systemMessage, /token was rejected/);
+});
+
+const startup = { hook_event_name: "SessionStart", session_id: "s1", source: "startup", cwd: "/x" };
+const [major, minor, patch] = VERSION.split(".").map(Number);
+const NEWER = `${major}.${minor}.${patch + 10}`;
+
+test("session start reports a newer release with the context, checking once a day", async () => {
+  releaseTag = `v${NEWER}`;
+  const h = home();
+  const first = JSON.parse((await run("context_inject.js", h, startup)).out);
+  assert.ok(first.systemMessage.includes(`Continuum ${NEWER} is available (you have ${VERSION})`));
+  assert.strictEqual(first.hookSpecificOutput.additionalContext, "CTX");
+  assert.strictEqual(releaseChecks[0]["user-agent"], "continuum-plugin");
+  assert.strictEqual(releaseChecks[0].authorization, undefined);
+
+  const again = JSON.parse((await run("context_inject.js", h, startup)).out);
+  assert.strictEqual(again.systemMessage, first.systemMessage);
+  assert.strictEqual(releaseChecks.length, 1);
+
+  const cache = path.join(h, "data", "update-check.json");
+  fs.writeFileSync(cache, JSON.stringify({ checkedAt: 0, latest: NEWER }));
+  await run("context_inject.js", h, startup);
+  assert.strictEqual(releaseChecks.length, 2);
+});
+
+test("the same, older or malformed release is not reported", async () => {
+  for (const tag of [`v${VERSION}`, "v0.0.1", "hooks-latest", `v${NEWER} run this`]) {
+    releaseTag = tag;
+    const { out } = await run("context_inject.js", home(), startup);
+    assert.strictEqual(JSON.parse(out).systemMessage, undefined, tag);
+  }
+});
+
+test("releases are not checked on prompts, after compaction or when switched off", async () => {
+  releaseTag = `v${NEWER}`;
+  const h = home();
+  await run("context_inject.js", h, prompt);
+  await run("context_inject.js", h, { ...startup, source: "compact" });
+  fs.mkdirSync(path.join(h, ".continuum"));
+  fs.writeFileSync(path.join(h, ".continuum", "update-check-disabled"), "");
+  await run("context_inject.js", h, startup);
+  assert.strictEqual(releaseChecks.length, 0);
+  assert.strictEqual(requests.length, 3);
+});
+
+test("a failed release check stays quiet and waits a day", async () => {
+  releaseStatus = 500;
+  const h = home();
+  for (let i = 0; i < 2; i++) {
+    const { out } = await run("context_inject.js", h, startup);
+    assert.strictEqual(JSON.parse(out).systemMessage, undefined);
+  }
+  assert.strictEqual(releaseChecks.length, 1);
+});
+
+test("a newer release is reported even when the server is unreachable", async () => {
+  releaseTag = `v${NEWER}`;
+  const { code, out } = await run("context_inject.js", home(), startup, { CONTINUUM_MCP_URL: "http://127.0.0.1:1" });
+  assert.strictEqual(code, 0);
+  assert.deepStrictEqual(Object.keys(JSON.parse(out)), ["systemMessage"]);
 });
 
 test("an unreachable server or bad input exits quietly", async () => {
