@@ -147,3 +147,25 @@ jobs:
       - run: pnpm lint
 
       - run: pnpm build
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [plugin-validate, plugin-version, plugin-tests, core-mcp, frontend]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Publish a release for a new plugin version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version plugin/.claude-plugin/plugin.json)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "Version $version is already released."
+            exit 0
+          fi
+          sed "s/{{VERSION}}/$version/g" .github/release-notes.md > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Continuum plugin $version" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
