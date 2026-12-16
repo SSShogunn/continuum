@@ -294,7 +294,6 @@ dependencies = [
     { name = "openai" },
     { name = "python-dotenv" },
     { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "tenacity" },
 ]
 
 [package.dev-dependencies]
@@ -315,7 +314,6 @@ requires-dist = [
     { name = "openai", specifier = ">=2.45.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.0" },
-    { name = "tenacity", specifier = ">=9.1.4" },
 ]
 
 [package.metadata.requires-dev]
