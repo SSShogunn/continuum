@@ -140,7 +140,7 @@ def register(mcp, allowed, read_body, embed) -> None:
         queued, skipped = 0, []
         for position, entry in enumerate(body.get("memories", [])):
             content = entry.get("content") if isinstance(entry, dict) else None
-            if not content:
+            if not isinstance(content, str) or not content.strip():
                 skipped.append(f"#{position}")
                 continue
             project = entry.get("project") or body.get("project") or ""
