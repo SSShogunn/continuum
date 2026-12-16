@@ -42,6 +42,8 @@ SEED = tuple(
 MACHINE_FACTS = frozenset({"os", "hostname", "tailscale_ip", "lan_ip"})
 SOFTWARE_KINDS = frozenset({"service", "technology"})
 
+TARGET_KINDS = {"runs_on": "machine", "part_of": "project", "works_on": "project"}
+
 ALIASES = {
     "operating_system": "os",
     "tailnet_ip": "tailscale_ip",

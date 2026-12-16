@@ -7,7 +7,7 @@ import pytest
 
 from app.infra import pg
 from app.v2 import store, upsert, validate
-from app.v2.extract import BudgetExceeded, EntityOut, Extraction, FactOut, InstructionOut, NoteOut
+from app.v2.extract import BudgetExceeded, EndedFact, EndedFacts, EntityOut, Extraction, FactOut, InstructionOut, NoteOut
 
 DB_URL = os.environ.get("CONTINUUM_TEST_DATABASE_URL")
 needs_db = pytest.mark.skipif(not DB_URL, reason="CONTINUUM_TEST_DATABASE_URL not set")
@@ -49,8 +49,12 @@ class Writer:
 
         return self.loop.run_until_complete(call())
 
-    def ingest(self, text, extraction, at=OCT_16, **kwargs):
+    def ingest(self, text, extraction, at=OCT_16, ends=(), **kwargs):
         async def call(prompt, model):
+            if model is EndedFacts:
+                lines = [line for line in prompt.splitlines() if line.split(". ", 1)[-1] in ends]
+                numbers = [int(line.split(".")[0]) for line in lines]
+                return EndedFacts(ended=[EndedFact(number=n, quote=text) for n in numbers]), 50, 5
             self.prompts.append(prompt)
             return extraction, 100, 20
 
@@ -71,7 +75,8 @@ class Writer:
 
 
 @pytest.fixture
-def writer(loop):
+def writer(loop, monkeypatch):
+    monkeypatch.setenv("CONTINUUM_LLM_DAILY_TOKENS", "1000000000")
     writer = Writer(loop, f"test_{uuid.uuid4().hex[:12]}")
     yield writer
     writer.run(store.delete_owner)
@@ -258,6 +263,8 @@ def test_a_machine_address_given_to_software_is_asked_again(writer):
     ]
 
     async def call(prompt, model):
+        if model is EndedFacts:
+            return EndedFacts(), 50, 5
         writer.prompts.append(prompt)
         return answers.pop(0), 100, 20
 
@@ -269,3 +276,52 @@ def test_a_machine_address_given_to_software_is_asked_again(writer):
     assert report.facts == {"superseded": 1}
     assert "belongs to the machine" in writer.prompts[-1]
     assert writer.facts("atlas") == [("atlas", "tailscale_ip", "192.0.2.20")]
+
+
+def uses(value, text):
+    return FactOut(entity="Ledger", attribute="uses", value=value, statement=text, quote=text)
+
+
+@needs_db
+def test_a_dropped_tool_stops_being_current(writer):
+    ledger = EntityOut(name="Ledger", kind="project")
+    writer.ingest("Ledger uses MongoDB", Extraction(entities=[ledger], facts=[uses("MongoDB", "Ledger uses MongoDB")]))
+    text = "Ledger moved from MongoDB to Postgres"
+    report = writer.ingest(
+        text,
+        Extraction(entities=[ledger], facts=[uses("Postgres", text)]),
+        at=OCT_31,
+        ends=["Ledger uses MongoDB"],
+    )
+    assert report.facts == {"inserted": 1, "ended": 1}
+    assert writer.facts("Ledger") == [("Ledger", "uses", "Postgres")]
+
+
+@needs_db
+def test_an_older_source_does_not_end_a_newer_fact(writer):
+    ledger = EntityOut(name="Ledger", kind="project")
+    fact = uses("MongoDB", "Ledger uses MongoDB")
+    writer.ingest("Ledger uses MongoDB", Extraction(entities=[ledger], facts=[fact]), at=OCT_31)
+    writer.ingest("Ledger dropped MongoDB", Extraction(), at=OCT_16, ends=["Ledger uses MongoDB"])
+    assert writer.facts("Ledger") == [("Ledger", "uses", "MongoDB")]
+
+
+@needs_db
+def test_a_relation_target_the_model_forgot_is_created(writer):
+    ledger = EntityOut(name="Ledger", kind="project")
+    writer.ingest("Ledger uses SQLite", Extraction(entities=[ledger], facts=[uses("SQLite", "Ledger uses SQLite")]))
+    assert writer.facts("Ledger") == [("Ledger", "uses", "SQLite")]
+
+
+@needs_db
+def test_ending_a_fact_wins_over_repeating_it(writer):
+    ledger = EntityOut(name="Ledger", kind="project")
+    writer.ingest("Ledger uses MongoDB", Extraction(entities=[ledger], facts=[uses("MongoDB", "Ledger uses MongoDB")]))
+    text = "Ledger moved off MongoDB"
+    writer.ingest(
+        text,
+        Extraction(entities=[ledger], facts=[uses("MongoDB", text)]),
+        at=OCT_31,
+        ends=["Ledger uses MongoDB"],
+    )
+    assert writer.facts("Ledger") == []

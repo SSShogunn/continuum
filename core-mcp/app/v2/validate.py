@@ -3,8 +3,8 @@ import re
 from datetime import date
 from typing import NamedTuple
 
-from .extract import EntityOut, Extraction, FactOut, InstructionOut, NoteOut
-from .registry import MACHINE_FACTS, SOFTWARE_KINDS, Attribute, normalize_name
+from .extract import EndedFacts, EntityOut, Extraction, FactOut, InstructionOut, NoteOut
+from .registry import MACHINE_FACTS, SOFTWARE_KINDS, TARGET_KINDS, Attribute, normalize_name
 from .resolve import attribute_for
 
 ENTITY_KINDS = frozenset(
@@ -156,13 +156,23 @@ def check(
             reason = "value is a removed secret"
         elif attribute.value_type not in REPHRASED_TYPES and _flat(fact.value) not in flat_source:
             reason = "value is not in the source"
-        elif attribute.value_type == "entity" and normalize_name(fact.value) not in names:
+        elif (
+            attribute.value_type == "entity"
+            and normalize_name(fact.value) not in names
+            and _flat(fact.value) not in flat_source
+        ):
             reason = "value is an unknown entity"
         elif not fact.statement.strip() or len(fact.statement) > MAX_STATEMENT:
             reason = "statement is empty or too long"
         elif not attribute.name:
             reason = "no attribute name"
         else:
+            target = normalize_name(fact.value)
+            if attribute.value_type == "entity" and target not in names:
+                kind = TARGET_KINDS.get(attribute.name, "technology")
+                entities[target] = EntityOut(name=fact.value.strip(), kind=kind)
+                kinds[target] = kind
+                names.add(target)
             basis = "stated" if fact.basis == "stated" else "inferred"
             facts.append(CheckedFact(fact.model_copy(update={"basis": basis}), attribute))
             continue
@@ -186,3 +196,12 @@ def check(
             rejected.append(f"instruction {instruction.slug!r}: quote is not in the source")
 
     return Checked(entities, facts, notes, instructions, rejected)
+
+
+def ended_facts(answer: EndedFacts, source: str, offered: list[dict]) -> list[dict]:
+    flat_source = _flat(source)
+    return [
+        offered[item.number - 1]
+        for item in answer.ended
+        if 0 < item.number <= len(offered) and item.quote.strip() and _flat(item.quote) in flat_source
+    ]

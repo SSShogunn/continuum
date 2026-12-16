@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 import asyncpg
 
 from app.infra import pg
-from app.v2 import upsert
+from app.v2 import store, upsert
 
 DEFAULT_DB = "postgresql://continuum:devonly@127.0.0.1:55432/continuum_v2"
 TABLES = ("fact", "note", "instruction", "job", "source", "entity_alias", "entity", "attribute_alias", "attribute")
@@ -75,6 +75,8 @@ async def run_case(pool, case: dict, run: int) -> dict:
         except Exception as exc:
             return {"case": case, "passed": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
         facts, notes, instructions, everything = await stored(conn, owner)
+        same = {await store.find_entity(conn, owner, name) for name in case.get("same", [])}
+        renamed_ok = not case.get("same") or (len(same) == 1 and None not in same)
 
     remaining = list(facts)
     missing = []
@@ -91,10 +93,10 @@ async def run_case(pool, case: dict, run: int) -> dict:
     extra_allowed = len(facts) - len(remaining) - (len(case["facts"]) - len(missing))
     leaked = [secret for secret in case.get("forbid", []) if secret in everything]
     notes_ok = case["notes"] is None or notes == case["notes"]
-    instructions_ok = instructions == case["instructions"]
+    instructions_ok = case["instructions"] is None or instructions == case["instructions"]
     return {
         "case": case,
-        "passed": not (missing or remaining or leaked) and notes_ok and instructions_ok,
+        "passed": not (missing or remaining or leaked) and renamed_ok and notes_ok and instructions_ok,
         "expected": len(case["facts"]),
         "found": len(case["facts"]) - len(missing),
         "stored": len(facts) - extra_allowed,
@@ -104,6 +106,7 @@ async def run_case(pool, case: dict, run: int) -> dict:
         "notes": None if notes_ok else notes,
         "instructions": None if instructions_ok else instructions,
         "leaked": leaked,
+        "not_linked": None if renamed_ok else case["same"],
     }
 
 
@@ -130,7 +133,7 @@ def report(results: list[dict], split: str, show: bool) -> None:
         return
     for row in rows:
         if not row["passed"]:
-            detail = {key: row[key] for key in ("error", "missing", "extra", "notes", "instructions", "leaked", "rejected")
+            detail = {key: row[key] for key in ("error", "missing", "extra", "notes", "instructions", "leaked", "not_linked", "rejected")
                       if row.get(key) not in (None, [])}
             print(f"  {row['case']['id']}: {detail}")
 
@@ -141,6 +144,7 @@ async def main() -> None:
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--split", choices=("dev", "holdout"))
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--only", help="comma-separated case ids")
     args = parser.parse_args()
     if not urlparse(args.database).path.endswith(("_v2", "_test")):
         raise SystemExit("The eval deletes rows. Use a database whose name ends in _v2 or _test.")
@@ -148,6 +152,8 @@ async def main() -> None:
 
     cases = json.loads((ROOT / "evals" / "cases.json").read_text())
     cases = [case for case in cases if not args.split or case["split"] == args.split]
+    if args.only:
+        cases = [case for case in cases if case["id"] in args.only.split(",")]
     pool = await asyncpg.create_pool(args.database, init=pg._init_connection, min_size=1, max_size=6)
     before = await pool.fetchval("SELECT coalesce(sum(tokens_in + tokens_out), 0) FROM extraction_cache")
     for run in range(1, args.runs + 1):

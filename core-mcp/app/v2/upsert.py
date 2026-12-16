@@ -4,8 +4,8 @@ from typing import NamedTuple
 
 from ..memory import embeddings
 from . import resolve, store, validate
-from .extract import extract
-from .registry import normalize_name
+from .extract import MAX_OFFERED_FACTS, extract, find_ended
+from .registry import normalize_name, normalize_value
 
 MIN_NOTE_SOURCE = 80
 
@@ -57,7 +57,15 @@ async def ingest(
     if any(item.endswith(validate.OWNED_BY_SOFTWARE) for item in checked.rejected):
         again = await attempt(tuple(checked.rejected))
         checked = validate.check(again, text, attributes, attribute_aliases, known)
-    kept_nothing = not (checked.facts or checked.notes or checked.instructions)
+    named = [row["id"] for row in mentioned]
+    named += [await store.find_entity(conn, owner, entity.name) for entity in checked.entities.values()]
+    offered = await store.current_facts(conn, owner, [entity_id for entity_id in named if entity_id])
+    offered = offered[:MAX_OFFERED_FACTS]
+    ended = []
+    if offered:
+        ended = validate.ended_facts(await find_ended(conn, owner, text, offered, call=call), text, offered)
+
+    kept_nothing = not (checked.facts or checked.notes or checked.instructions or ended)
     fallback = kept_nothing and kind != "capture" and len(text) >= MIN_NOTE_SOURCE
     used = {normalize_name(item.fact.entity) for item in checked.facts}
     used |= {
@@ -102,6 +110,10 @@ async def ingest(
                 value_entity_id=await entity_id(fact.value) if is_relation else None,
                 valid_from=valid_from, source_id=source_id, embedding=vector,
             )] += 1
+
+        for current in ended:
+            if current["valid_from"] <= reference_time:
+                outcomes["ended"] += await store.close_fact(conn, owner, current["id"], reference_time)
 
         for note, vector in zip(checked.notes, bodies):
             await store.put_note(

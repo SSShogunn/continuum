@@ -380,6 +380,13 @@ carries a `value_type`. Output:
 }
 ```
 
+**Ending facts.** A second, smaller call runs only when there are current facts about something the
+text names. The model gets them as a numbered list and returns the numbers the text says are no
+longer true, each with a quote. It can only pick from the list, so it cannot invent a fact. Those
+facts are closed (`valid_to`), unless they became true after the source's date. This is what lets
+"we dropped MongoDB" end a many-valued fact. It is a separate call because asking the extraction
+call to do it too made it get standing instructions wrong.
+
 ### 5.2 Validation (deterministic, rejects before writing)
 
 1. `quote` must occur in the source text (whitespace-normalised). Otherwise the fact is dropped.
@@ -396,7 +403,8 @@ carries a `value_type`. Output:
 7. A fact value must appear in the source text (relations, dates and yes/no values excepted), so
    the model cannot make up a value. A value that was redacted is dropped.
 8. An instruction needs a quote that appears in the source text.
-9. An entity is created only if a fact or note refers to it, or the text gives it an alias.
+9. An entity is created only if a fact or note refers to it, or the text gives it an alias. A
+   relation whose target the model forgot to list creates that target, if the text names it.
 10. `os`, `hostname`, `tailscale_ip` and `lan_ip` belong to a machine, never to software (a
     service or technology). Such a fact is rejected, and the model is asked once more with that
     reason. The attribute list in the prompt says the same.
@@ -420,6 +428,7 @@ were tried and removed: the evals showed they did nothing or did harm.
 | Same entity, attribute, slot, same value | `last_confirmed_at = now()` |
 | One-valued attribute, different value | close old (`valid_to = valid_from of new`), insert new |
 | Many-valued attribute, value not present | insert |
+| Text says a listed current fact no longer holds | close it (second call, section 5.1) |
 | Inferred value against a stated current one | ignored |
 | Note with same entity + title | replace body, keep id |
 | Instruction with same slug | replace text |
@@ -617,8 +626,19 @@ The overall scores are level within noise. What it fixes: "reinstalled Tailscale
 is now …" gave the new IP to Tailscale, so atlas kept the old one. It now ends correct in all four
 runs.
 
-Known failures: a relation is dropped when the model leaves its target out of `entities`; small
-details become extra facts; a version is sometimes given to the machine instead of the software.
+The set then grew to 69 cases (44 tuning, 25 held back) with update sentences written by the
+project owner, most of which say something stopped being true. Averaged over two runs:
+
+| | Tuning cases passed | Held-back cases passed | Wrong instructions (tuning) |
+|---|---|---|---|
+| Before ending facts | 28.5 of 44 | 16.5 of 25 | 0.5 |
+| Ending facts inside the extraction call | 30.5 of 44 | 19.5 of 25 | 4 |
+| Ending facts in a second call (kept) | 30.5 of 44 | 16 of 25 | 0.5 |
+
+Known failures: the extraction call does not see current facts, so "I moved everything to Postgres"
+has no subject; small details such as a new disk are still stored; a version is sometimes given to
+the machine instead of the software; an update that names nothing ("the smaller model") ends
+nothing.
 
 ### Golden evaluation set
 
