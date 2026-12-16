@@ -10,8 +10,8 @@ Saving a memory does more than store a blob:
 1. `memory_save` stores the raw entry (name/type/recall/description/content) with its own
    embedding, immediately searchable via `memory_search`. Re-saving identical content is a no-op:
    no re-embedding, no graph job.
-2. A `build_graph_job` is queued to the `worker` (arq on Redis). An LLM call (provider-agnostic via
-   `litellm`, schema-validated with `instructor` + Pydantic, retried with `tenacity`) extracts
+2. A `build_graph_job` is queued to the `worker` (arq on Redis). An LLM call (any OpenAI-compatible
+   endpoint via the `openai` SDK, schema-validated with `instructor` + Pydantic) extracts
    **entities** (name, type from a fixed taxonomy, one-line summary) and **relationships**
    between them. Each relationship carries a one-sentence `fact`, its own embedding, and
    optional `valid_at` / `invalid_at` times.

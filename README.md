@@ -66,7 +66,7 @@ are on the [releases page](https://github.com/SSShogunn/continuum/releases).
 ## Run it locally
 
 Needs Docker, a free [Clerk](https://clerk.com) app, and an LLM API key for fact extraction
-(any [litellm provider](https://docs.litellm.ai/docs/providers)).
+(OpenAI, or any OpenAI-compatible endpoint).
 
 ```bash
 # 1. Env files — each .env.example documents every variable
