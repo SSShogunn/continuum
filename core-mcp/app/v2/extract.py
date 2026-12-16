@@ -8,7 +8,7 @@ from ..memory import llm
 from . import store
 from .registry import SEED
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "3"
 DEFAULT_DAILY_TOKENS = 2_000_000
 
 
@@ -43,6 +43,7 @@ class NoteOut(BaseModel):
 class InstructionOut(BaseModel):
     slug: str
     text: str
+    quote: str = Field(default="", description="The exact words of the text that ask for this behaviour")
     scope: str = Field(default="global", description="global or project")
 
 
@@ -64,9 +65,14 @@ Relations point from the dependent thing to its host, for example Caddy runs_on 
 The value of an entity attribute must be the name of an entity.
 `quote` must be copied exactly from the text.
 
-notes: a how-to, or a decision with its reasons, that does not fit in one fact.
+Record every value the text states, including URLs, ports and paths.
 
-instructions: standing rules about how the assistant should behave.
+notes: a how-to, or a decision with its reasons, that does not fit in one fact. Never write a note
+that only repeats a fact.
+
+instructions: only when the text tells the assistant how to behave from now on. A command or
+procedure for one particular system is a note, never an instruction. Copy the words that ask for it
+into `quote`.
 
 Never record passwords, tokens or keys.
 

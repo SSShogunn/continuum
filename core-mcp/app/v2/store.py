@@ -102,7 +102,7 @@ async def put_fact(
     async with conn.transaction():
         await _lock(conn, owner, entity_id, attribute.name, slot)
         rows = await conn.fetch(
-            "SELECT id, value_text, value_entity_id, valid_from, valid_to FROM fact "
+            "SELECT id, value_text, value_entity_id, basis, valid_from, valid_to FROM fact "
             "WHERE owner = $1 AND entity_id = $2 AND attribute = $3 AND slot = $4 ORDER BY valid_from",
             owner, entity_id, attribute.name, slot,
         )
@@ -126,6 +126,9 @@ async def put_fact(
             same_value(row) and row["valid_to"] is not None and row["valid_from"] <= valid_from <= row["valid_to"]
             for row in rows
         ):
+            return "ignored"
+
+        if current is not None and current["basis"] == "stated" and basis == "inferred":
             return "ignored"
 
         later = next((row["valid_from"] for row in rows if row["valid_from"] > valid_from), None)

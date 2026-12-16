@@ -371,7 +371,8 @@ carries a `value_type`. Output:
                     "quote": "Tailscale IP 192.0.2.20", "basis": "stated",
                     "valid_from": null}],
   "notes":        [{"entity": "atlas", "title": "Echo Dot stereo streaming", "body": "…"}],
-  "instructions": [{"slug": "no-code-comments", "text": "Never add comments…", "scope": "global"}]
+  "instructions": [{"slug": "no-code-comments", "text": "Never add comments…",
+                    "quote": "never add comments", "scope": "global"}]
 }
 ```
 
@@ -386,6 +387,15 @@ carries a `value_type`. Output:
 5. A deliberate save or replay of 80 characters or more that yields nothing is kept as a note on
    its closest entity, so a missed extraction never loses knowledge. Session captures are not,
    because that would store conversation noise.
+6. Secrets are redacted before the text is stored or sent to the model. This catches known key
+   formats and phrases such as "the password is …"; it is not a guarantee.
+7. A fact value must appear in the source text (relations, dates and yes/no values excepted), so
+   the model cannot make up a value.
+8. An instruction needs a quote from the source containing a standing-rule phrase (always, never,
+   from now on, do not, prefer, make sure, whenever, every time, by default, must).
+9. A `runs_on` fact pointing from a machine to a service or project is turned around.
+10. A note is dropped when the fact quotes already cover the text (under 40 characters left).
+11. An entity is created only if a fact or note refers to it, or the text gives it an alias.
 
 ### 5.3 Name resolution (no LLM)
 
@@ -401,6 +411,7 @@ carries a `value_type`. Output:
 | Same entity, attribute, slot, same value | `last_confirmed_at = now()` |
 | One-valued attribute, different value | close old (`valid_to = valid_from of new`), insert new |
 | Many-valued attribute, value not present | insert |
+| Inferred value against a stated current one | ignored |
 | Note with same entity + title | replace body, keep id |
 | Instruction with same slug | replace text |
 

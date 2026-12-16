@@ -38,7 +38,7 @@ async def ingest(
     call=None,
     embed=None,
 ) -> Report:
-    text = text.strip()
+    text = validate.redact(text.strip())
     reference_time = reference_time or datetime.now(timezone.utc)
     embed = embed or embeddings.embed
 
@@ -51,11 +51,25 @@ async def ingest(
     attributes, attribute_aliases = await store.list_attributes(conn, owner)
     mentioned = await store.names_within(conn, owner, text)
     checked = validate.check(
-        extraction, text, attributes, attribute_aliases, {row["norm"] for row in mentioned}
+        extraction, text, attributes, attribute_aliases, {row["norm"]: row["kind"] for row in mentioned}
     )
+    kept_nothing = not (checked.facts or checked.notes or checked.instructions)
+    fallback = kept_nothing and kind != "capture" and len(text) >= MIN_NOTE_SOURCE
+    used = {normalize_name(item.fact.entity) for item in checked.facts}
+    used |= {
+        normalize_name(item.fact.value) for item in checked.facts if item.attribute.value_type == "entity"
+    }
+    used |= {normalize_name(note.entity) for note in checked.notes}
+    proposals = {
+        norm: entity
+        for norm, entity in checked.entities.items()
+        if entity.aliases or norm in used
+    }
+    if fallback:
+        proposals = dict(list(checked.entities.items())[:1])
 
     cards = {
-        norm: await embed(f"{e.name} ({e.kind}): {e.summary}") for norm, e in checked.entities.items()
+        norm: await embed(f"{e.name} ({e.kind}): {e.summary}") for norm, e in proposals.items()
     }
     statements = [await embed(item.fact.statement) for item in checked.facts]
     bodies = [await embed(f"{note.title}\n{note.body}") for note in checked.notes]
@@ -64,7 +78,7 @@ async def ingest(
     notes = 0
     async with conn.transaction():
         await store.lock_owner(conn, owner)
-        ids = await resolve.entity_ids(conn, owner, checked.entities, project, cards)
+        ids = await resolve.entity_ids(conn, owner, proposals, project, cards)
 
         async def entity_id(name: str) -> int:
             return ids.get(normalize_name(name)) or await store.find_entity(conn, owner, name)
@@ -95,8 +109,7 @@ async def ingest(
             scope = project if instruction.scope == "project" else ""
             await store.put_instruction(conn, owner, instruction.slug, instruction.text, scope)
 
-        kept_nothing = not (checked.facts or checked.notes or checked.instructions)
-        if kept_nothing and kind != "capture" and len(text) >= MIN_NOTE_SOURCE:
+        if fallback:
             target = next(iter(ids.values()), None) or next((row["id"] for row in mentioned), None)
             if target is not None:
                 title = text.splitlines()[0][:80]

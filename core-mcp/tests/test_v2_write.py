@@ -125,7 +125,9 @@ def test_an_alias_reuses_the_existing_entity(writer):
 
 @needs_db
 def test_short_names_match_whole_words_only(writer):
-    writer.ingest("pg is a database", Extraction(entities=[EntityOut(name="pg", kind="technology")]))
+    note = NoteOut(entity="pg", title="What it is", body="pg is the database.")
+    extraction = Extraction(entities=[EntityOut(name="pg", kind="technology")], notes=[note])
+    writer.ingest("pg is a database", extraction)
     assert writer.run(store.names_within, "please upgrade the server") == []
     assert [row["name"] for row in writer.run(store.names_within, "restart pg, then retry")] == ["pg"]
 
@@ -135,7 +137,7 @@ def test_notes_and_instructions_are_stored(writer):
     extraction = Extraction(
         entities=[ATLAS],
         notes=[NoteOut(entity="atlas", title="Stereo setup", body="Pair both speakers, then combine them.")],
-        instructions=[InstructionOut(slug="No Comments!", text="Never add code comments.")],
+        instructions=[InstructionOut(slug="No Comments!", text="Never add code comments.", quote="Never add code comments.")],
     )
     report = writer.ingest("Stereo setup for atlas. Never add code comments.", extraction)
     assert (report.notes, report.instructions) == (1, 1)
@@ -183,6 +185,87 @@ def test_values_must_match_their_type(value, value_type, ok):
 
 def test_facts_without_a_real_quote_are_dropped():
     extraction = Extraction(entities=[ATLAS], facts=[ip_fact("192.0.2.10", quote="words that are not there")])
-    checked = validate.check(extraction, "atlas has Tailscale IP 192.0.2.10", {}, {}, set())
+    checked = validate.check(extraction, "atlas has Tailscale IP 192.0.2.10", {}, {}, {})
     assert checked.facts == []
     assert "quote is not in the source" in checked.rejected[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The Grafana admin password on atlas is Sup3r-S3cret-Pass and more",
+        "DB_PASSWORD=Sup3r-S3cret-Pass",
+        "api key: Sup3r-S3cret-Pass",
+        "postgres://admin:Sup3r-S3cret-Pass@atlas/db",
+    ],
+)
+def test_secrets_are_redacted(text):
+    assert "S3cret" not in validate.redact(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["The password is stored in the vault.", "The secret is to restart it twice.", "Token usage is high."]
+)
+def test_ordinary_sentences_are_not_redacted(text):
+    assert validate.redact(text) == text
+
+
+@needs_db
+def test_secrets_are_never_stored(writer):
+    writer.ingest("The admin password on atlas is Sup3r-S3cret-Pass", Extraction())
+    assert "S3cret" not in writer.prompts[0]
+    assert writer.rows("SELECT count(*) FROM source WHERE owner = $1 AND text LIKE '%S3cret%'") == [(0,)]
+
+
+@needs_db
+def test_a_reversed_runs_on_relation_is_turned_around(writer):
+    text = "Caddy runs on atlas"
+    relation = FactOut(entity="atlas", attribute="runs_on", value="Caddy", statement=text + ".", quote=text)
+    writer.ingest(text, Extraction(entities=[CADDY, ATLAS], facts=[relation]))
+    assert writer.facts("atlas") == [("Caddy", "runs_on", "atlas")]
+
+
+@needs_db
+def test_a_note_that_only_repeats_the_facts_is_dropped(writer):
+    text = "atlas now has Tailscale IP 192.0.2.20"
+    note = NoteOut(entity="atlas", title="New IP", body="atlas has a new Tailscale IP, 192.0.2.20.")
+    report = writer.ingest(
+        text, Extraction(entities=[ATLAS], facts=[ip_fact("192.0.2.20", text)], notes=[note])
+    )
+    assert report.notes == 0
+
+
+@needs_db
+def test_entities_nothing_refers_to_are_not_created(writer):
+    unused = EntityOut(name="Ubuntu", kind="technology")
+    writer.ingest("Tailscale IP 192.0.2.10", Extraction(entities=[ATLAS, unused], facts=[ip_fact("192.0.2.10")]))
+    assert writer.rows("SELECT name FROM entity WHERE owner = $1") == [("atlas",)]
+
+
+@needs_db
+def test_a_guess_never_replaces_a_stated_fact(writer):
+    writer.ingest("atlas uses Tailscale IP 192.0.2.10", Extraction(entities=[ATLAS], facts=[ip_fact("192.0.2.10")]))
+    guess = ip_fact("192.0.2.20").model_copy(update={"basis": "inferred"})
+    report = writer.ingest("Maybe Tailscale IP 192.0.2.20", Extraction(entities=[ATLAS], facts=[guess]), at=OCT_31)
+    assert report.facts == {"ignored": 1}
+    assert writer.facts("atlas") == [("atlas", "tailscale_ip", "192.0.2.10")]
+
+
+def test_a_value_the_text_never_mentions_is_dropped():
+    fact = FactOut(entity="atlas", attribute="os", value="unknown", statement="atlas os.", quote="atlas is up")
+    checked = validate.check(Extraction(entities=[ATLAS], facts=[fact]), "atlas is up", {}, {}, {})
+    assert checked.facts == []
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("From now on always use fish.", 1),
+        ("To restart Grafana, run docker compose restart grafana.", 0),
+        ("Remember that atlas has a new disk.", 0),
+    ],
+)
+def test_instructions_need_a_standing_rule_in_the_text(text, kept):
+    instruction = InstructionOut(slug="rule", text=text, quote=text)
+    checked = validate.check(Extraction(instructions=[instruction]), text, {}, {}, {})
+    assert len(checked.instructions) == kept
