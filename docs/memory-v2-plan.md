@@ -397,6 +397,9 @@ carries a `value_type`. Output:
    the model cannot make up a value. A value that was redacted is dropped.
 8. An instruction needs a quote that appears in the source text.
 9. An entity is created only if a fact or note refers to it, or the text gives it an alias.
+10. `os`, `hostname`, `tailscale_ip` and `lan_ip` belong to a machine, never to software (a
+    service or technology). Such a fact is rejected, and the model is asked once more with that
+    reason. The attribute list in the prompt says the same.
 
 A check belongs here only if it is true for any input. Wording problems are fixed in the prompt,
 the schema or the examples, and measured with the evals (section 14). Rules written to fix one
@@ -602,9 +605,20 @@ Results on 2026-12-16 with `gpt-5.4-nano`, no reasoning, two runs:
 `gpt-5.4-mini`, low reasoning, a retry that sends rejections back, and an extra prompt rule about
 which thing owns a value were each tried and gave no clear gain.
 
-Known failures: "reinstalled Tailscale on atlas, its IP is now …" gives the new IP to Tailscale,
-so the old one stays current; a relation is dropped when the model leaves its target out of
-`entities`; small details become extra facts.
+The set then grew to 56 cases (36 tuning, 20 held back) with more wordings of "software was
+reinstalled and the machine's address changed". Rule 10 above, averaged over four runs:
+
+| | Tuning cases passed | Held-back cases passed | Held-back fact recall |
+|---|---|---|---|
+| Without it | 26.5 of 36 | 16.8 of 20 | 13.3 of 15 |
+| With it | 27.3 of 36 | 16.5 of 20 | 13.0 of 15 |
+
+The overall scores are level within noise. What it fixes: "reinstalled Tailscale on atlas, its IP
+is now …" gave the new IP to Tailscale, so atlas kept the old one. It now ends correct in all four
+runs.
+
+Known failures: a relation is dropped when the model leaves its target out of `entities`; small
+details become extra facts; a version is sometimes given to the machine instead of the software.
 
 ### Golden evaluation set
 

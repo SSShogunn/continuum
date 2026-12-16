@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from ..memory import llm
 from . import store
-from .registry import SEED
+from .registry import MACHINE_FACTS, SEED
 
 DEFAULT_DAILY_TOKENS = 2_000_000
 
@@ -125,7 +125,7 @@ async def build_prompt(conn, owner: str, text: str, project: str, reference_time
         attributes[name] = known[name]
     entities = sorted({f"- {row['name']} ({row['kind']})" for row in mentioned})
     return _PROMPT.format(
-        attributes="\n".join(f"- {a.name}: {a.cardinality}, {a.value_type}" for a in attributes.values()),
+        attributes="\n".join(_attribute_line(attribute) for attribute in attributes.values()),
         entities="\n".join(entities) or "(none)",
         reference=reference_time.date().isoformat(),
         project=f"This text comes from the project {project}." if project else "",
@@ -133,22 +133,36 @@ async def build_prompt(conn, owner: str, text: str, project: str, reference_time
     )
 
 
+def _attribute_line(attribute) -> str:
+    owner = ", of the machine, never of software" if attribute.name in MACHINE_FACTS else ""
+    return f"- {attribute.name}: {attribute.cardinality}, {attribute.value_type}{owner}"
+
+
 def prompt_version() -> str:
     parts = (_SYSTEM, _PROMPT, json.dumps(Extraction.model_json_schema(), sort_keys=True),
-             os.environ.get("CONTINUUM_FACT_EXTRACTION_REASONING_EFFORT", "none"))
+             os.environ.get("CONTINUUM_FACT_EXTRACTION_REASONING_EFFORT", "none"),
+             *(_attribute_line(attribute) for attribute in SEED))
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:12]
 
 
-def cache_key(owner: str, model: str, project: str, text: str) -> str:
-    parts = "\x1f".join((owner, model, prompt_version(), project, text))
+_FEEDBACK = """
+
+A first answer for this text had these items rejected:
+{rejected}
+Answer again in full, with those mistakes corrected. Leave an item out if the text does not support it."""
+
+
+def cache_key(owner: str, model: str, project: str, text: str, rejected: tuple[str, ...] = ()) -> str:
+    parts = "\x1f".join((owner, model, prompt_version(), project, text, *rejected))
     return hashlib.sha256(parts.encode("utf-8")).hexdigest()
 
 
 async def extract(
-    conn, owner: str, text: str, *, project: str = "", reference_time: datetime, call=None
+    conn, owner: str, text: str, *, project: str = "", reference_time: datetime, call=None,
+    rejected: tuple[str, ...] = (),
 ) -> Extraction:
     model = llm.model_name()
-    key = cache_key(owner, model, project, text)
+    key = cache_key(owner, model, project, text, rejected)
     cached = await store.cache_get(conn, key)
     if cached is not None:
         return Extraction.model_validate_json(cached)
@@ -158,6 +172,8 @@ async def extract(
         raise BudgetExceeded(f"Daily token limit of {limit} reached")
 
     prompt = await build_prompt(conn, owner, text, project, reference_time)
+    if rejected:
+        prompt += _FEEDBACK.format(rejected="\n".join(f"- {item}" for item in rejected))
     request = call(prompt, Extraction) if call else llm.structured_with_usage(prompt, Extraction, _SYSTEM)
     result, tokens_in, tokens_out = await request
     await store.cache_put(

@@ -245,3 +245,27 @@ def test_an_instruction_must_quote_the_text(quote, kept):
     text = "Use tabs for indentation."
     checked = validate.check(Extraction(instructions=[instruction]), text, {}, {}, {})
     assert len(checked.instructions) == kept
+
+
+@needs_db
+def test_a_machine_address_given_to_software_is_asked_again(writer):
+    writer.ingest("atlas uses Tailscale IP 192.0.2.10", Extraction(entities=[ATLAS], facts=[ip_fact("192.0.2.10")]))
+    tailscale = EntityOut(name="Tailscale", kind="service")
+    wrong = ip_fact("192.0.2.20").model_copy(update={"entity": "Tailscale"})
+    answers = [
+        Extraction(entities=[ATLAS, tailscale], facts=[wrong]),
+        Extraction(entities=[ATLAS], facts=[ip_fact("192.0.2.20")]),
+    ]
+
+    async def call(prompt, model):
+        writer.prompts.append(prompt)
+        return answers.pop(0), 100, 20
+
+    async def embed(_):
+        return [1.0] + [0.0] * 383
+
+    text = "I reinstalled Tailscale on atlas, its Tailscale IP 192.0.2.20"
+    report = writer.run(upsert.ingest, text, reference_time=OCT_31, call=call, embed=embed)
+    assert report.facts == {"superseded": 1}
+    assert "belongs to the machine" in writer.prompts[-1]
+    assert writer.facts("atlas") == [("atlas", "tailscale_ip", "192.0.2.20")]

@@ -39,6 +39,9 @@ SEED = tuple(
     + [Attribute(name, "many", value_type) for name, value_type in MULTI_VALUED.items()]
 )
 
+MACHINE_FACTS = frozenset({"os", "hostname", "tailscale_ip", "lan_ip"})
+SOFTWARE_KINDS = frozenset({"service", "technology"})
+
 ALIASES = {
     "operating_system": "os",
     "tailnet_ip": "tailscale_ip",

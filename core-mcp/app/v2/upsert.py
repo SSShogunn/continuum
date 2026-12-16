@@ -44,15 +44,19 @@ async def ingest(
 
     await store.seed_attributes(conn, owner)
     source_id, _ = await store.add_source(conn, owner, kind, text, project)
-    extraction = await extract(
-        conn, owner, text, project=project, reference_time=reference_time, call=call
-    )
+    async def attempt(rejected: tuple[str, ...] = ()):
+        return await extract(
+            conn, owner, text, project=project, reference_time=reference_time, call=call, rejected=rejected
+        )
 
+    extraction = await attempt()
     attributes, attribute_aliases = await store.list_attributes(conn, owner)
     mentioned = await store.names_within(conn, owner, text)
-    checked = validate.check(
-        extraction, text, attributes, attribute_aliases, {row["norm"]: row["kind"] for row in mentioned}
-    )
+    known = {row["norm"]: row["kind"] for row in mentioned}
+    checked = validate.check(extraction, text, attributes, attribute_aliases, known)
+    if any(item.endswith(validate.OWNED_BY_SOFTWARE) for item in checked.rejected):
+        again = await attempt(tuple(checked.rejected))
+        checked = validate.check(again, text, attributes, attribute_aliases, known)
     kept_nothing = not (checked.facts or checked.notes or checked.instructions)
     fallback = kept_nothing and kind != "capture" and len(text) >= MIN_NOTE_SOURCE
     used = {normalize_name(item.fact.entity) for item in checked.facts}

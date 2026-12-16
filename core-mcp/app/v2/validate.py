@@ -4,7 +4,7 @@ from datetime import date
 from typing import NamedTuple
 
 from .extract import EntityOut, Extraction, FactOut, InstructionOut, NoteOut
-from .registry import Attribute, normalize_name
+from .registry import MACHINE_FACTS, SOFTWARE_KINDS, Attribute, normalize_name
 from .resolve import attribute_for
 
 ENTITY_KINDS = frozenset(
@@ -16,6 +16,7 @@ MAX_NOTE = 2000
 MAX_INSTRUCTION = 600
 MAX_TEXT_VALUE = 200
 REDACTED = "[redacted]"
+OWNED_BY_SOFTWARE = "belongs to the machine, not to software"
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _VERSION = re.compile(r"v?\d+(\.\d+)*([-+.][\w.]+)?", re.IGNORECASE)
@@ -147,6 +148,8 @@ def check(
             reason = "quote is not in the source"
         elif normalize_name(fact.entity) not in names:
             reason = "unknown entity"
+        elif attribute.name in MACHINE_FACTS and kinds[normalize_name(fact.entity)] in SOFTWARE_KINDS:
+            reason = OWNED_BY_SOFTWARE
         elif not value_matches(fact.value, attribute.value_type):
             reason = f"value is not a {attribute.value_type}"
         elif REDACTED in fact.value:
