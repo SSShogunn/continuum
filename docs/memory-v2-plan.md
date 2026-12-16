@@ -517,16 +517,21 @@ Names kept where possible so Claude.ai connectors and the plugin keep working.
 
 ### Internal (backend → core-mcp)
 
-| v1 endpoint | v2 |
+| v2 endpoint | Returns or does |
 |---|---|
-| `/internal/memory`, `/internal/memory/save`, `/internal/memory/update`, `/internal/memory/delete` | `/internal/entities`, `/internal/entity/{id}` (facts, notes, history), `/internal/fact/forget`, `/internal/note/*`, `/internal/instruction/*` |
-| `/internal/memory/import` | Creates sources + extract jobs |
-| `/internal/memory/review` | `/internal/lint` (section 12) |
-| `/internal/memory/stats`, `/internal/graph/stats` | `/internal/stats/memory`: counts of entities, current facts, closed facts, notes, instructions |
+| `/internal/entities` | Entities with fact and note counts, instructions, projects |
+| `/internal/entity?id=` | One entity: every fact including ended ones, and its notes |
+| `/internal/fact/forget`, `/internal/note/delete`, `/internal/instruction/delete` | End a fact, delete a note or instruction |
+| `/internal/memory/import` | Queues extraction jobs |
+| `/internal/lint` | Upkeep report (section 12) |
+| `/internal/memory/stats` | Counts of entities, facts, notes, instructions, waiting and failed jobs |
 | `/internal/graph` | Entities as nodes, current relation facts as edges |
-| `/internal/prompt` | Kept; renders from `recall` / entity pages |
-| `/internal/projects`, `/internal/project/delete` | Kept |
+| `/internal/prompt` | Paste-ready prompt: everything, chosen entities, or a search |
+| `/internal/projects`, `/internal/project/delete` | Project list with entity counts, delete a project |
 | `/internal/account/*`, `/internal/stats*`, `/internal/activity` | Kept |
+
+With the flag on, the v1 memory routes and tools are not registered, and Redis is started only if
+`CONTINUUM_REDIS_URL` is set.
 
 ## 9. Services and state
 
@@ -550,25 +555,35 @@ transaction for the upsert.
 
 ## 11. Frontend changes
 
+The dashboard on this branch speaks v2 only, so it must be deployed together with the flag on.
+
 | Page | v2 |
 |---|---|
-| Graph | Nodes = entities (about 1,400 instead of 6,779), edges = current relation facts. Click a node: attribute card with current values, history and notes. |
-| Entries | Becomes **Entities**: searchable list; entity page with facts, history, notes, sources. |
-| Review | Becomes **Lint** (section 12). |
-| Settings, Connections, Usage, Activity, Export | Unchanged apart from export format v3. |
+| Graph | Nodes are entities, edges are current relation facts. |
+| Memory (was Entries) | Instructions, upkeep, and a searchable entity list. An entity shows its current facts, notes and ended facts. New and Import queue text to be filed. |
+| Export | Everything, a search, or chosen entities. |
+| Settings, Connections, Usage, Activity | Unchanged apart from counting entities. |
 
-## 12. Upkeep (nightly, SQL only)
+## 12. Upkeep (SQL only)
 
-The job loop runs a daily lint and the dashboard shows the results. Nothing changes without a click.
+The dashboard runs the report when the Upkeep view is opened. There is no nightly job: the queries
+are cheap and nothing changes without a person doing it.
 
-- Attributes whose names are near-duplicates (trigram ≥ 0.7): propose a merge into an alias.
-- Entities whose names are near-duplicates: propose an alias.
-- Entities with one fact and no notes: candidates for removal.
-- One-valued facts not confirmed in 180 days: "still true?"
+- Attributes and entities whose names are near-duplicates (trigram ≥ 0.7).
+- Entities with at most one fact and no notes.
+- One-valued facts not confirmed in 180 days.
 
-A merge is one transaction: insert alias, re-point facts, close the loser's duplicates.
+Merging from the dashboard is not built.
 
 ## 13. Replay of v1 data
+
+```
+python -m app.v2.replay [--owner ID] [--project NAME]... [--skip NAME]... [--apply]
+```
+
+Without `--apply` it only lists what would happen. Always-on memories of up to 600 characters become
+instructions word for word; the rest are queued for extraction. Anything mentioning a password is
+held back and listed.
 
 v1 memories become v2 sources, replayed **in `updated_at` order**, so later values close earlier
 ones (the atlas IP fixes itself: Oct 16 value closed by Oct 31).
@@ -673,6 +688,10 @@ nothing.
 
 Each phase is reviewable on its own; v1 keeps serving production until phase 8.
 
+Status on 2026-12-16: phases 1 to 4, 6 and 7 are built. Phase 5 has the replay command; the golden
+set and the v1 comparison are not done. Nothing from phase 3 on has been run with a real model.
+Phase 8 waits for testing.
+
 ## 16. Code layout
 
 New, in `core-mcp/app/v2/`:
@@ -686,8 +705,9 @@ New, in `core-mcp/app/v2/`:
 | `upsert.py` | Write rules in one transaction |
 | `recall.py` | Entity matching, focus, ranking, fallback |
 | `render.py` | Text output for hook and tools |
-| `jobs.py` | Job loop, retries, nightly lint |
-| `lint.py` | Upkeep queries |
+| `jobs.py` | Job loop, retries |
+| `hook.py`, `tools.py`, `routes.py` | Hook endpoints, MCP tools, internal endpoints |
+| `replay.py` | Moving v1 memories to v2 |
 
 Deleted at cutover: `memory/kg.py`, `edges.py`, `resolve.py`, `extract.py`, `search.py`,
 `hook_session.py`, `links.py`, `capture.py`, `prompt.py`, `memory.py`, `taxonomy.py` (seed
