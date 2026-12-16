@@ -195,7 +195,7 @@ export default function ExportPage() {
           <Input
             className="mt-3"
             list="entity-options"
-            placeholder="e.g. freyr"
+            placeholder="e.g. atlas"
             value={entity}
             onChange={(e) => setEntity(e.target.value)}
           />

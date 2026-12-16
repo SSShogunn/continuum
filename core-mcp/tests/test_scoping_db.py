@@ -41,7 +41,7 @@ def seed(env):
     run(m.save("editor-pref", "preference", "Editor choice", "The user writes code in Neovim with tmux.", owner=o, project=""))
     run(m.save("no-emojis", "rule", "Never use emojis", "Do not put emojis in code, commits or docs.", owner=o, project=""))
     run(m.save("shop-db", "fact", "Shop database", "The shop backend stores orders in PostgreSQL 16 with pgvector.", owner=o, project="shop"))
-    run(m.save("shop-deploy", "howto", "Shop deploy", "Deploy the shop with docker compose on the freyr host.", owner=o, project="shop"))
+    run(m.save("shop-deploy", "howto", "Shop deploy", "Deploy the shop with docker compose on the atlas host.", owner=o, project="shop"))
     run(m.save("blog-db", "fact", "Blog database", "The blog stores posts in SQLite.", owner=o, project="blog"))
     run(m.save("blog-rule", "rule", "Blog rule", "In the blog repo always write British English.", owner=o, project="blog"))
 

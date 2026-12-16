@@ -153,7 +153,7 @@ ENTITY_TYPE_DESCRIPTIONS: dict[str, str] = {
     "person": "A specific named human.",
     "organization": "A company, team, institution, or group.",
     "place": "A physical or geographic location (city, room, building).",
-    "machine": "A specific host, server, device, or board (e.g. freyr, an ESP32).",
+    "machine": "A specific host, server, device, or board (e.g. atlas, an ESP32).",
     "service": "A running program, daemon, or hosted service (e.g. Redis, xrdp, nginx).",
     "technology": "A protocol, language, library, tool, or standard (e.g. IPv6, Docker, httpx).",
     "config": "A specific setting, file, flag, or parameter (e.g. disable_ipv6, sesman.ini).",
@@ -173,8 +173,8 @@ PREDICATE_GUIDANCE = (
     "CAUSED, RESOLVED_BY, PART_OF, HAS_STATUS, WORKS_AT, OWNS.\n"
     "DIRECTION RULE: the source is the specific/dependent entity, the target is "
     "the host/container/context. A service RUNS_ON a machine (source=service, "
-    "target=machine) — never the reverse. Write 'Redis RUNS_ON freyr', NOT "
-    "'freyr RUNS Redis'. Write 'IPv6 DISABLED_ON enp7s0', NOT 'enp7s0 DISABLED IPv6'.\n"
+    "target=machine) — never the reverse. Write 'Redis RUNS_ON atlas', NOT "
+    "'atlas RUNS Redis'. Write 'IPv6 DISABLED_ON enp7s0', NOT 'enp7s0 DISABLED IPv6'.\n"
     "Never write a full sentence, and never invent an active verb when a "
     "canonical relational predicate fits."
 )
