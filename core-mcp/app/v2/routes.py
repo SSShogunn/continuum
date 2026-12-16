@@ -45,9 +45,7 @@ async def prompt_text(conn, owner: str, body: dict, embed) -> str | None:
         )
         return render.facts_and_notes(found, with_bodies=True)
     entities = await store.list_entities(conn, owner, project)
-    if mode == "entity":
-        wanted = {str(body.get("entity", "")).casefold()}
-    elif mode == "select":
+    if mode == "select":
         wanted = {str(name).casefold() for name in body.get("names", [])}
     elif mode == "all":
         wanted = None
@@ -106,16 +104,14 @@ def register(mcp, allowed, read_body, embed) -> None:
 
     @route("/internal/projects", "GET")
     async def project_list(conn, owner, body):
-        return {"projects": await store.project_counts(conn, owner)}
+        return {
+            "global": await store.global_entities(conn, owner),
+            "projects": await store.project_counts(conn, owner),
+        }
 
     @route("/internal/graph", "GET")
     async def entity_graph(conn, owner, body):
         return await graph(conn, owner, _scope(body.get("project")))
-
-    @route("/internal/graph/stats", "GET")
-    async def graph_stats(conn, owner, body):
-        data = await graph(conn, owner, _scope(body.get("project")))
-        return {"nodes": len(data["nodes"]), "edges": len(data["edges"])}
 
     @route("/internal/memory/stats", "GET")
     async def memory_stats(conn, owner, body):

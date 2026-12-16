@@ -10,7 +10,9 @@ interface ManualToken {
 }
 
 interface MemoryStats {
-  total_entries: number;
+  entities: number;
+  instructions: number;
+  pending_jobs: number;
 }
 
 interface OnboardingContextValue {
@@ -42,7 +44,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         const hasConnected =
           (connectionsData.connections?.length ?? 0) > 0 ||
           (connectionsData.manual_tokens ?? []).some((t) => !t.revokedAt);
-        const hasData = (memoryStats.total_entries ?? 0) > 0;
+        const hasData = memoryStats.entities + memoryStats.instructions + memoryStats.pending_jobs > 0;
         setIsNewUser(!hasConnected && !hasData);
         setLoading(false);
       })

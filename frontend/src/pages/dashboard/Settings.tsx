@@ -54,7 +54,7 @@ function PreferencesTab() {
         <CardContent className="space-y-3">
           <h3 className="text-sm font-medium">Projects</h3>
           <p className="text-muted-foreground text-xs">
-            Created automatically from the git repo you work in with the plugin. Global memories ({globalCount})
+            Created automatically from the git repo you work in with the plugin. Global entities ({globalCount})
             apply in every project.
           </p>
           {projects.length === 0 ? (
@@ -65,7 +65,7 @@ function PreferencesTab() {
                 <li key={p.project} className="text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono font-medium">{p.project}</span>
-                    <span className="text-muted-foreground">{p.memories} memories</span>
+                    <span className="text-muted-foreground">{p.entities} entities</span>
                   </div>
                   {[...(p.remotes ?? []), ...(p.paths ?? [])].map((where) => (
                     <p key={where} className="truncate font-mono text-[11px] text-muted-foreground">

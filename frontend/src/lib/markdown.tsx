@@ -1,36 +1,12 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { encodeWikilinks, WIKILINK_SCHEME } from "@/lib/wikilink";
 
-export interface MemoryMarkdownProps {
-  content: string;
-  onWikilink?: (name: string) => void;
-  exists?: (name: string) => boolean;
-}
-
-export function MemoryMarkdown({ content, onWikilink, exists }: MemoryMarkdownProps) {
+export function MemoryMarkdown({ content }: { content: string }) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
         a({ node: _node, href, children, ...props }) {
-          if (href?.startsWith(WIKILINK_SCHEME)) {
-            const target = decodeURIComponent(href.slice(WIKILINK_SCHEME.length));
-            const missing = exists ? !exists(target) : false;
-            return (
-              <button
-                onClick={() => onWikilink?.(target)}
-                title={missing ? `${target} — not saved yet` : target}
-                className={
-                  missing
-                    ? "text-muted-foreground/70 underline decoration-dashed underline-offset-2 hover:text-foreground"
-                    : "text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary"
-                }
-              >
-                {children}
-              </button>
-            );
-          }
           return (
             <a
               href={href}
@@ -86,7 +62,7 @@ export function MemoryMarkdown({ content, onWikilink, exists }: MemoryMarkdownPr
         ),
       }}
     >
-      {encodeWikilinks(content)}
+      {content}
     </ReactMarkdown>
   );
 }

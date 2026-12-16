@@ -47,7 +47,7 @@ const NAV_GROUPS = [
     label: "Knowledge",
     links: [
       { href: "/dashboard", label: "Graph", icon: Share2, gated: true, adminOnly: false },
-      { href: "/dashboard/memory", label: "Entries", icon: Database, gated: true, adminOnly: false },
+      { href: "/dashboard/memory", label: "Memory", icon: Database, gated: true, adminOnly: false },
       { href: "/dashboard/export", label: "Export", icon: FileOutput, gated: true, adminOnly: false },
     ],
   },

@@ -423,6 +423,10 @@ async def counts(conn, owner: str) -> dict:
     ))
 
 
+async def global_entities(conn, owner: str) -> int:
+    return await conn.fetchval("SELECT count(*) FROM entity WHERE owner = $1 AND project = ''", owner)
+
+
 async def project_counts(conn, owner: str) -> list[dict]:
     rows = await conn.fetch(
         "SELECT p.slug AS project, p.remotes, p.paths, count(e.id) AS entities FROM project p "
