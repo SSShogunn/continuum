@@ -16,6 +16,8 @@ from . import v2
 from .v2 import hook as v2_hook
 from .v2 import jobs as v2_jobs
 from .v2 import store as v2_store
+from .v2 import routes as v2_routes
+from .v2 import tools as v2_tools
 from dotenv import load_dotenv
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -142,7 +144,7 @@ _jwt_verifier = auth.build_verifier()
 
 mcp = FastMCP(
     "Continuum",
-    instructions=_INSTRUCTIONS,
+    instructions=v2_tools.INSTRUCTIONS if v2.enabled() else _INSTRUCTIONS,
     lifespan=lifespan,
     icons=[
         Icon(
@@ -152,6 +154,13 @@ mcp = FastMCP(
     auth=_jwt_verifier,
 )
 mcp.add_middleware(RequestLoggingMiddleware())
+
+
+def _v1_only(register):
+    def decorate(handler):
+        return handler if v2.enabled() else register(handler)
+
+    return decorate
 
 
 @mcp.custom_route("/icon.svg", methods=["GET"])
@@ -240,7 +249,7 @@ def _projects_param(value: str | None) -> list[str] | None:
 ALL_PROJECTS = "__all__"
 
 
-@mcp.custom_route("/internal/memory", methods=["GET"])
+@_v1_only(mcp.custom_route("/internal/memory", methods=["GET"]))
 async def internal_memory(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -254,7 +263,7 @@ async def internal_memory(request: Request) -> Response:
     })
 
 
-@mcp.custom_route("/internal/projects", methods=["GET"])
+@_v1_only(mcp.custom_route("/internal/projects", methods=["GET"]))
 async def internal_projects(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -263,7 +272,7 @@ async def internal_projects(request: Request) -> Response:
     return JSONResponse({"global": global_count, "projects": await projects.list_projects(clerk_id)})
 
 
-@mcp.custom_route("/internal/graph", methods=["GET"])
+@_v1_only(mcp.custom_route("/internal/graph", methods=["GET"]))
 async def internal_graph(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -278,7 +287,7 @@ async def internal_graph(request: Request) -> Response:
     })
 
 
-@mcp.custom_route("/internal/prompt", methods=["POST"])
+@_v1_only(mcp.custom_route("/internal/prompt", methods=["POST"]))
 async def internal_prompt(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -440,7 +449,7 @@ async def hook_session(request: Request) -> Response:
     return JSONResponse({"queued": True, "project": project})
 
 
-@mcp.custom_route("/internal/memory/save", methods=["POST"])
+@_v1_only(mcp.custom_route("/internal/memory/save", methods=["POST"]))
 async def internal_memory_save(request: Request) -> Response:
     """Create or update an entry from the dashboard, so memory is editable by hand
     and not only through a model's tool call. Goes through the same `memory.save`
@@ -468,7 +477,7 @@ async def internal_memory_save(request: Request) -> Response:
     return JSONResponse(record)
 
 
-@mcp.custom_route("/internal/memory/update", methods=["POST"])
+@_v1_only(mcp.custom_route("/internal/memory/update", methods=["POST"]))
 async def internal_memory_update(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -498,7 +507,7 @@ async def internal_memory_update(request: Request) -> Response:
     return JSONResponse({"updated": updated})
 
 
-@mcp.custom_route("/internal/memory/review", methods=["GET"])
+@_v1_only(mcp.custom_route("/internal/memory/review", methods=["GET"]))
 async def internal_memory_review(request: Request) -> Response:
     """Entries that read like standing rules but aren't filed as ones — a
     relevance/manual-tier memory whose text contains imperative statements
@@ -526,7 +535,7 @@ async def internal_memory_review(request: Request) -> Response:
     return JSONResponse({"project": project, "candidates": candidates})
 
 
-@mcp.custom_route("/internal/memory/delete", methods=["POST"])
+@_v1_only(mcp.custom_route("/internal/memory/delete", methods=["POST"]))
 async def internal_memory_delete(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -540,7 +549,7 @@ async def internal_memory_delete(request: Request) -> Response:
     return JSONResponse({"deleted": deleted})
 
 
-@mcp.custom_route("/internal/memory/import", methods=["POST"])
+@_v1_only(mcp.custom_route("/internal/memory/import", methods=["POST"]))
 async def internal_memory_import(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -572,7 +581,7 @@ async def internal_memory_import(request: Request) -> Response:
     return JSONResponse({"imported": imported, "skipped": skipped})
 
 
-@mcp.custom_route("/internal/project/delete", methods=["POST"])
+@_v1_only(mcp.custom_route("/internal/project/delete", methods=["POST"]))
 async def internal_project_delete(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -620,7 +629,7 @@ async def internal_activity(request: Request) -> Response:
     return JSONResponse({"activity": activity})
 
 
-@mcp.custom_route("/internal/memory/stats", methods=["GET"])
+@_v1_only(mcp.custom_route("/internal/memory/stats", methods=["GET"]))
 async def internal_memory_stats(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -629,7 +638,7 @@ async def internal_memory_stats(request: Request) -> Response:
     return JSONResponse(stats)
 
 
-@mcp.custom_route("/internal/graph/stats", methods=["GET"])
+@_v1_only(mcp.custom_route("/internal/graph/stats", methods=["GET"]))
 async def internal_graph_stats(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -639,7 +648,7 @@ async def internal_graph_stats(request: Request) -> Response:
     return JSONResponse(stats)
 
 
-@mcp.custom_route("/internal/account/export", methods=["GET"])
+@_v1_only(mcp.custom_route("/internal/account/export", methods=["GET"]))
 async def internal_account_export(request: Request) -> Response:
     if not _check_internal_secret(request):
         return Response("Forbidden", status_code=403)
@@ -690,6 +699,9 @@ async def internal_account_purge(request: Request) -> Response:
     clerk_id = body.get("clerk_id", "")
     if not clerk_id:
         return JSONResponse({"error": "clerk_id required"}, status_code=400)
+    async with pg.pool().acquire() as conn:
+        await v2_store.delete_owner(conn, clerk_id)
+        await conn.execute("DELETE FROM project WHERE owner = $1", clerk_id)
     memories_deleted = await memory.delete_account(clerk_id)
     await kg.delete_account(clerk_id)
     requests_deleted = await db.delete_account(clerk_id)
@@ -717,7 +729,7 @@ def _where(entry: dict) -> str:
     return entry.get("project") or "global"
 
 
-@mcp.tool
+@_v1_only(mcp.tool)
 async def memory_save(
     name: str,
     content: str | None = None,
@@ -767,7 +779,7 @@ async def memory_save(
     return f"Saved memory '{record['name']}' ({_where(record)}, category={record['category']}, recall={record['recall']})."
 
 
-@mcp.tool
+@_v1_only(mcp.tool)
 async def memory_search(
     query: str,
     project: str = "",
@@ -807,7 +819,7 @@ async def memory_search(
     return "\n\n---\n\n".join(blocks) + nudge
 
 
-@mcp.tool
+@_v1_only(mcp.tool)
 async def memory_list(
     project: str = "",
     category: str | None = None,
@@ -831,7 +843,7 @@ async def memory_list(
     ) + nudge
 
 
-@mcp.tool
+@_v1_only(mcp.tool)
 async def memory_delete(name: str) -> str:
     """Delete a saved memory entry by name."""
     owner = auth.current_owner() or ""
@@ -842,7 +854,7 @@ async def memory_delete(name: str) -> str:
     return f"Deleted memory '{name}'."
 
 
-@mcp.tool
+@_v1_only(mcp.tool)
 async def memory_list_projects() -> str:
     """List the account's projects with how many memories each holds. Reuse one of these slugs rather than inventing a near-duplicate."""
     rows = await projects.list_projects(auth.current_owner() or "")
@@ -851,7 +863,7 @@ async def memory_list_projects() -> str:
     return "\n".join(f"- {r['project']} ({r['memories']} memories)" for r in rows)
 
 
-@mcp.resource("memory://context")
+@_v1_only(mcp.resource("memory://context"))
 async def memory_context() -> str:
     """Your current memory context — all saved facts about this user (global entries only). Not
     loaded automatically by most clients; read it explicitly, or prefer memory_search/memory_list for
@@ -867,7 +879,7 @@ async def memory_context() -> str:
     return "# Continuum Memory Context\n\n" + "\n\n".join(blocks)
 
 
-@mcp.prompt()
+@_v1_only(mcp.prompt())
 async def session_summary() -> str:
     """Call this at the end of a session to save a structured summary of what was discussed and decided."""
     owner = auth.current_owner() or ""
@@ -881,13 +893,18 @@ async def session_summary() -> str:
     )
 
 
-@mcp.prompt()
+@_v1_only(mcp.prompt())
 async def load_context(topic: str) -> str:
     """Load relevant memories for a given topic before starting work on it."""
     return (
         f"Call `memory_search` with query='{topic}' and top_k=10, then summarize the relevant context "
         "you found in 2-3 sentences before proceeding. If nothing relevant is found, say so briefly."
     )
+
+
+if v2.enabled():
+    v2_tools.register(mcp, _hook_nudge)
+    v2_routes.register(mcp, _check_internal_secret, _json_body, embed)
 
 
 def _install_signal_handlers() -> None:

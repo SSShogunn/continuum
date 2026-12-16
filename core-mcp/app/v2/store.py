@@ -370,6 +370,115 @@ async def hook_seen(conn, owner: str, within_seconds: int) -> bool:
     ))
 
 
+async def list_entities(conn, owner: str, project: str | None = None) -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT e.id, e.name, e.kind, e.project, e.summary, "
+        "(SELECT count(*) FROM fact f WHERE f.entity_id = e.id AND f.valid_to IS NULL) AS facts, "
+        "(SELECT count(*) FROM note n WHERE n.entity_id = e.id) AS notes "
+        "FROM entity e WHERE e.owner = $1 AND ($2::text IS NULL OR e.project IN ('', $2)) "
+        "ORDER BY e.name_norm",
+        owner, project,
+    )
+    return [dict(row) for row in rows]
+
+
+async def all_instructions(conn, owner: str) -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT slug, project, text FROM instruction WHERE owner = $1 ORDER BY project, slug", owner
+    )
+    return [dict(row) for row in rows]
+
+
+async def delete_note(conn, owner: str, note_id: int) -> bool:
+    result = await conn.execute("DELETE FROM note WHERE owner = $1 AND id = $2", owner, note_id)
+    return result != "DELETE 0"
+
+
+async def delete_instruction(conn, owner: str, slug: str) -> bool:
+    result = await conn.execute("DELETE FROM instruction WHERE owner = $1 AND slug = $2", owner, slug)
+    return result != "DELETE 0"
+
+
+async def relations(conn, owner: str, project: str | None = None) -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT f.id, f.entity_id AS source, f.value_entity_id AS target, f.attribute, f.statement "
+        "FROM fact f JOIN entity e ON e.id = f.entity_id JOIN entity v ON v.id = f.value_entity_id "
+        "WHERE f.owner = $1 AND f.valid_to IS NULL "
+        "AND ($2::text IS NULL OR (e.project IN ('', $2) AND v.project IN ('', $2))) ORDER BY f.id",
+        owner, project,
+    )
+    return [dict(row) for row in rows]
+
+
+async def counts(conn, owner: str) -> dict:
+    return dict(await conn.fetchrow(
+        "SELECT (SELECT count(*) FROM entity WHERE owner = $1) AS entities, "
+        "(SELECT count(*) FROM fact WHERE owner = $1 AND valid_to IS NULL) AS current_facts, "
+        "(SELECT count(*) FROM fact WHERE owner = $1 AND valid_to IS NOT NULL) AS closed_facts, "
+        "(SELECT count(*) FROM note WHERE owner = $1) AS notes, "
+        "(SELECT count(*) FROM instruction WHERE owner = $1) AS instructions, "
+        "(SELECT count(*) FROM job WHERE owner = $1 AND status IN ('queued', 'running')) AS pending_jobs, "
+        "(SELECT count(*) FROM job WHERE owner = $1 AND status = 'failed') AS failed_jobs",
+        owner,
+    ))
+
+
+async def project_counts(conn, owner: str) -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT p.slug AS project, p.remotes, p.paths, count(e.id) AS entities FROM project p "
+        "LEFT JOIN entity e ON e.owner = p.owner AND e.project = p.slug "
+        "WHERE p.owner = $1 GROUP BY p.slug, p.remotes, p.paths ORDER BY count(e.id) DESC, p.slug",
+        owner,
+    )
+    return [{**row, "remotes": list(row["remotes"]), "paths": list(row["paths"])} for row in map(dict, rows)]
+
+
+async def delete_project(conn, owner: str, project: str) -> int:
+    async with conn.transaction():
+        result = await conn.execute("DELETE FROM entity WHERE owner = $1 AND project = $2", owner, project)
+        await conn.execute("DELETE FROM instruction WHERE owner = $1 AND project = $2", owner, project)
+        await conn.execute("DELETE FROM source WHERE owner = $1 AND project = $2", owner, project)
+        await conn.execute(
+            "DELETE FROM job WHERE owner = $1 AND payload->>'project' = $2", owner, project
+        )
+        await conn.execute("DELETE FROM project WHERE owner = $1 AND slug = $2", owner, project)
+    return int(result.split()[-1])
+
+
+async def export(conn, owner: str) -> dict:
+    queries = {
+        "entities": "SELECT id, name, kind, project, summary FROM entity WHERE owner = $1 ORDER BY id",
+        "aliases": "SELECT alias_norm AS alias, entity_id FROM entity_alias WHERE owner = $1 ORDER BY 1",
+        "facts": "SELECT id, entity_id, attribute, value_text, value_entity_id, statement, quote, basis, "
+                 "source_id, valid_from, valid_to FROM fact WHERE owner = $1 ORDER BY id",
+        "notes": "SELECT id, entity_id, title, body, source_id, updated_at FROM note WHERE owner = $1 ORDER BY id",
+        "instructions": "SELECT slug, project, text, updated_at FROM instruction WHERE owner = $1 ORDER BY slug",
+        "sources": "SELECT id, project, kind, text, created_at FROM source WHERE owner = $1 ORDER BY id",
+    }
+    return {name: [dict(row) for row in await conn.fetch(query, owner)] for name, query in queries.items()}
+
+
+async def lint(conn, owner: str) -> dict:
+    queries = {
+        "similar_attributes": "SELECT a.name AS first, b.name AS second FROM attribute a "
+            "JOIN attribute b ON b.owner = a.owner AND b.name > a.name AND similarity(a.name, b.name) >= 0.7 "
+            "WHERE a.owner = $1",
+        "similar_entities": "SELECT a.id AS first_id, a.name AS first, b.id AS second_id, b.name AS second "
+            "FROM entity a JOIN entity b ON b.owner = a.owner AND b.id > a.id "
+            "AND similarity(a.name_norm, b.name_norm) >= 0.7 WHERE a.owner = $1",
+        "thin_entities": "SELECT e.id, e.name FROM entity e WHERE e.owner = $1 "
+            "AND NOT EXISTS (SELECT 1 FROM note n WHERE n.entity_id = e.id) "
+            "AND (SELECT count(*) FROM fact f WHERE f.valid_to IS NULL "
+            "AND (f.entity_id = e.id OR f.value_entity_id = e.id)) <= 1",
+        "stale_facts": "SELECT f.id, e.name AS entity, f.attribute, f.value_text AS value, f.last_confirmed_at "
+            "FROM fact f JOIN entity e ON e.id = f.entity_id "
+            "JOIN attribute a ON a.owner = f.owner AND a.name = f.attribute "
+            "WHERE f.owner = $1 AND f.valid_to IS NULL AND a.cardinality = 'one' "
+            "AND f.last_confirmed_at < now() - interval '180 days'",
+    }
+    return {name: [dict(row) for row in await conn.fetch(query, owner)] for name, query in queries.items()}
+
+
 async def delete_owner(conn, owner: str) -> None:
     async with conn.transaction():
         tables = ("fact", "note", "entity", "attribute", "source", "instruction", "job", "extraction_cache")
