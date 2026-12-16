@@ -129,3 +129,10 @@ def test_instructions_are_sent_at_start_and_again_only_when_they_change(memory):
     memory.run(store.put_instruction, "shell", "Use zsh.")
     changed = memory.run(hook.prompt, "", "hello", embed=embed_far, digest=start["digest"])
     assert "Use zsh." in changed["context"]
+
+
+def test_a_hook_ping_is_remembered(memory):
+    assert not memory.run(store.hook_seen, 60)
+    memory.run(store.record_hook_ping)
+    assert memory.run(store.hook_seen, 60)
+    memory.run(lambda conn, owner: conn.execute("DELETE FROM account_settings WHERE clerk_id = $1", owner))

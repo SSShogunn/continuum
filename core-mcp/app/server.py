@@ -14,6 +14,8 @@ from .memory.embeddings import embed
 from .memory.hook_session import HookSession
 from . import v2
 from .v2 import hook as v2_hook
+from .v2 import jobs as v2_jobs
+from .v2 import store as v2_store
 from dotenv import load_dotenv
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -47,13 +49,16 @@ async def _poll_revoked_jtis() -> None:
 
 @asynccontextmanager
 async def lifespan(server: "FastMCP"):
+    use_redis = bool(os.environ.get("CONTINUUM_REDIS_URL")) or not v2.enabled()
     await pg.start()
-    await redis_infra.start()
+    if use_redis:
+        await redis_infra.start()
     await db.start()
     await memory.start()
     await embeddings.warm()
     await auth.refresh_revoked_jtis()
     poll_task = asyncio.create_task(_poll_revoked_jtis())
+    job_task = asyncio.create_task(v2_jobs.run_forever()) if v2.enabled() else None
     try:
         yield {}
     finally:
@@ -61,9 +66,14 @@ async def lifespan(server: "FastMCP"):
         await auth.flush_token_usage()
         with contextlib.suppress(asyncio.CancelledError):
             await poll_task
+        if job_task:
+            job_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await job_task
         await memory.stop()
         await db.stop()
-        await redis_infra.stop()
+        if use_redis:
+            await redis_infra.stop()
         await pg.stop()
 
 
@@ -159,6 +169,10 @@ async def _record_hook_ping(clerk_id: str) -> None:
     `_hook_nudge` stays quiet for them. Never raises — a Redis hiccup here must
     not break the hook response it rides along with."""
     try:
+        if v2.enabled():
+            async with pg.pool().acquire() as conn:
+                await v2_store.record_hook_ping(conn, clerk_id)
+            return
         await redis_infra.pool().set(f"hookseen:{clerk_id}", "1", ex=HOOK_SEEN_TTL_SECONDS)
     except Exception:
         logger.exception("Failed to record hook ping for owner=%s", clerk_id)
@@ -172,10 +186,14 @@ async def _hook_nudge(clerk_id: str) -> str:
     if not await memory.get_hook_context_enabled(clerk_id):
         return ""
     try:
-        seen = await redis_infra.pool().get(f"hookseen:{clerk_id}")
+        if v2.enabled():
+            async with pg.pool().acquire() as conn:
+                seen = await v2_store.hook_seen(conn, clerk_id, HOOK_SEEN_TTL_SECONDS)
+        else:
+            seen = await redis_infra.pool().get(f"hookseen:{clerk_id}")
     except Exception:
         return ""
-    if seen is None:
+    if not seen:
         return (
             "\n\n[Continuum: no auto-context hook detected for this account. Tell the user the "
             "Continuum plugin for Claude Code adds automatic memory injection and session capture "
@@ -412,6 +430,10 @@ async def hook_session(request: Request) -> Response:
         return JSONResponse({"queued": False})
     owner = access_token.client_id
     project = await _hook_project(owner, body)
+    if v2.enabled():
+        async with pg.pool().acquire() as conn:
+            await v2_jobs.enqueue_capture(conn, owner, transcript, project)
+        return JSONResponse({"queued": True, "project": project})
     await redis_infra.pool().enqueue_job(
         "capture_session_job", owner, body.get("session_id") or "", transcript, project
     )

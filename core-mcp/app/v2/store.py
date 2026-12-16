@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 from datetime import datetime
 
@@ -321,6 +322,52 @@ async def instructions(conn, owner: str, project: str = "") -> list[dict]:
         owner, project,
     )
     return [dict(row) for row in rows]
+
+
+async def enqueue_job(conn, owner: str, kind: str, payload: dict) -> int:
+    return await conn.fetchval(
+        "INSERT INTO job (owner, kind, payload) VALUES ($1, $2, $3::jsonb) RETURNING id",
+        owner, kind, json.dumps(payload),
+    )
+
+
+async def claim_job(conn, stale_after_seconds: int) -> dict | None:
+    row = await conn.fetchrow(
+        "UPDATE job SET status = 'running', attempts = attempts + 1, updated_at = now() WHERE id = ("
+        "  SELECT id FROM job WHERE (status = 'queued' AND run_after <= now()) "
+        "  OR (status = 'running' AND updated_at < now() - make_interval(secs => $1)) "
+        "  ORDER BY run_after, id FOR UPDATE SKIP LOCKED LIMIT 1"
+        ") RETURNING id, owner, kind, payload::text AS payload, attempts",
+        stale_after_seconds,
+    )
+    return {**row, "payload": json.loads(row["payload"])} if row else None
+
+
+async def finish_job(conn, job_id: int) -> None:
+    await conn.execute("UPDATE job SET status = 'done', error = NULL, updated_at = now() WHERE id = $1", job_id)
+
+
+async def retry_job(conn, job_id: int, run_after, error: str, *, attempts: int, failed: bool) -> None:
+    await conn.execute(
+        "UPDATE job SET status = $2, run_after = $3, error = $4, attempts = $5, updated_at = now() WHERE id = $1",
+        job_id, "failed" if failed else "queued", run_after, error[:500], attempts,
+    )
+
+
+async def record_hook_ping(conn, owner: str) -> None:
+    await conn.execute(
+        "INSERT INTO account_settings (clerk_id, last_hook_at) VALUES ($1, now()) "
+        "ON CONFLICT (clerk_id) DO UPDATE SET last_hook_at = now()",
+        owner,
+    )
+
+
+async def hook_seen(conn, owner: str, within_seconds: int) -> bool:
+    return bool(await conn.fetchval(
+        "SELECT 1 FROM account_settings WHERE clerk_id = $1 "
+        "AND last_hook_at > now() - make_interval(secs => $2)",
+        owner, within_seconds,
+    ))
 
 
 async def delete_owner(conn, owner: str) -> None:
