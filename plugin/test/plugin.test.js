@@ -17,6 +17,7 @@ let url;
 let status;
 let replyDelay;
 let replies = 0;
+let extraReply = {};
 const requests = [];
 let releaseTag;
 let releaseStatus;
@@ -37,7 +38,7 @@ before(async () => {
       res.statusCode = status;
       setTimeout(() => {
         replies += 1;
-        res.end(JSON.stringify(req.url === "/hook/context" ? { context: "CTX" } : { queued: true }));
+        res.end(JSON.stringify(req.url === "/hook/context" ? { context: "CTX", ...extraReply } : { queued: true }));
       }, replyDelay);
     });
   });
@@ -51,6 +52,7 @@ beforeEach(() => {
   status = 200;
   replyDelay = 0;
   replies = 0;
+  extraReply = {};
   releaseStatus = 200;
   releaseTag = `v${VERSION}`;
 });
@@ -123,6 +125,23 @@ test("a prompt is sent with the plugin token, and its context is returned", asyn
   const { out } = await run("context_inject.js", home(), prompt);
   assert.strictEqual(requests[0].headers.authorization, "Bearer tok");
   assert.strictEqual(JSON.parse(out).hookSpecificOutput.additionalContext, "CTX");
+});
+
+test("what was already shown is sent back until the session starts again", async () => {
+  const h = home();
+  const start = { hook_event_name: "SessionStart", session_id: "s1", source: "startup", cwd: "/x" };
+  extraReply = { shown: ["f1"], digest: "d1" };
+  await run("context_inject.js", h, start);
+  extraReply = { shown: ["f2"], digest: "d1" };
+  await run("context_inject.js", h, prompt);
+  await run("context_inject.js", h, prompt);
+  const sent = requests.map((r) => [r.body.exclude, r.body.digest]);
+  assert.deepStrictEqual(sent.slice(1), [[["f1"], "d1"], [["f1", "f2"], "d1"]]);
+
+  extraReply = { shown: [], digest: "d2" };
+  await run("context_inject.js", h, { ...start, source: "compact" });
+  await run("context_inject.js", h, prompt);
+  assert.deepStrictEqual([requests[4].body.exclude, requests[4].body.digest], [undefined, "d2"]);
 });
 
 test("recent turns accompany the prompt", async () => {

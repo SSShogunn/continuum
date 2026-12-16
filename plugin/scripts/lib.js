@@ -7,6 +7,8 @@ const path = require("path");
 const USER_DIR = path.join(os.homedir(), ".continuum");
 const CONTINUUM_URL = (process.env.CONTINUUM_MCP_URL || "https://continuum-mcp.sshogunn.org").replace(/\/$/, "");
 const REDACTED = "[redacted]";
+const DATA_DIR = process.env.CLAUDE_PLUGIN_DATA || USER_DIR;
+const STATE_MAX_AGE_MS = 14 * 24 * 3600 * 1000;
 
 const SECRET_PATTERNS = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, REDACTED],
@@ -20,6 +22,38 @@ const SECRET_PATTERNS = [
 
 function redact(text) {
   return SECRET_PATTERNS.reduce((result, [pattern, replacement]) => result.replace(pattern, replacement), text);
+}
+
+function sessionState(folder) {
+  const dir = path.join(DATA_DIR, folder);
+  const file = (sessionId) =>
+    path.join(dir, (String(sessionId).replace(/[^A-Za-z0-9_-]/g, "") || "unknown") + ".json");
+  return {
+    read(sessionId) {
+      try {
+        return JSON.parse(fs.readFileSync(file(sessionId), "utf-8")) || {};
+      } catch {
+        return {};
+      }
+    },
+    write(sessionId, value) {
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(file(sessionId), JSON.stringify(value), "utf-8");
+      } catch {}
+    },
+    remove(sessionId) {
+      fs.rmSync(file(sessionId), { force: true });
+    },
+    prune() {
+      try {
+        for (const name of fs.readdirSync(dir)) {
+          const entry = path.join(dir, name);
+          if (Date.now() - fs.statSync(entry).mtimeMs > STATE_MAX_AGE_MS) fs.unlinkSync(entry);
+        }
+      } catch {}
+    },
+  };
 }
 
 function apiToken() {
@@ -157,4 +191,15 @@ async function runHook(main) {
   process.exit(0);
 }
 
-module.exports = { USER_DIR, apiToken, disabled, post, projectFields, redact, runHook, turnsOf };
+module.exports = {
+  DATA_DIR,
+  USER_DIR,
+  apiToken,
+  disabled,
+  post,
+  projectFields,
+  redact,
+  runHook,
+  sessionState,
+  turnsOf,
+};

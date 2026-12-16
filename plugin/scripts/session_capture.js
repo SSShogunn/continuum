@@ -2,17 +2,15 @@
 "use strict";
 
 const fs = require("fs");
-const path = require("path");
 const { spawn } = require("child_process");
-const { USER_DIR, apiToken, disabled, post, projectFields, runHook, turnsOf } = require("./lib");
+const { apiToken, disabled, post, projectFields, runHook, sessionState, turnsOf } = require("./lib");
 
 const BACKGROUND_FLAG = "--background";
-const CAPTURE_STATE_DIR = path.join(process.env.CLAUDE_PLUGIN_DATA || USER_DIR, "capture-state");
+const captured = sessionState("capture-state");
 const TIMEOUT_MS = 10000;
 const TURN_CHARS = 4000;
 const TRANSCRIPT_CHARS = 40000;
 const MIN_NEW_CHARS = 400;
-const STATE_MAX_AGE_MS = 14 * 24 * 3600 * 1000;
 
 function transcriptSince(transcriptPath, fromLine) {
   const lines = fs.readFileSync(transcriptPath, "utf-8").split("\n").slice(0, -1);
@@ -25,35 +23,6 @@ function transcriptSince(transcriptPath, fromLine) {
   return { text, lineCount: lines.length };
 }
 
-function statePath(sessionId) {
-  const safe = String(sessionId).replace(/[^A-Za-z0-9_-]/g, "") || "unknown";
-  return path.join(CAPTURE_STATE_DIR, safe + ".json");
-}
-
-function capturedLines(sessionId) {
-  try {
-    return JSON.parse(fs.readFileSync(statePath(sessionId), "utf-8")).lines || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function saveCapturedLines(sessionId, lines) {
-  try {
-    fs.mkdirSync(CAPTURE_STATE_DIR, { recursive: true });
-    fs.writeFileSync(statePath(sessionId), JSON.stringify({ lines }), "utf-8");
-  } catch {}
-}
-
-function pruneState() {
-  try {
-    for (const name of fs.readdirSync(CAPTURE_STATE_DIR)) {
-      const file = path.join(CAPTURE_STATE_DIR, name);
-      if (Date.now() - fs.statSync(file).mtimeMs > STATE_MAX_AGE_MS) fs.unlinkSync(file);
-    }
-  } catch {}
-}
-
 async function capture(data) {
   const token = apiToken();
   if (!token || disabled("capture-disabled")) return;
@@ -62,9 +31,9 @@ async function capture(data) {
   if (!transcriptPath) return;
   const sessionId = data.session_id || "";
   const isEnd = data.hook_event_name !== "PreCompact";
-  const { text, lineCount } = transcriptSince(transcriptPath, sessionId ? capturedLines(sessionId) : 0);
+  const { text, lineCount } = transcriptSince(transcriptPath, sessionId ? captured.read(sessionId).lines || 0 : 0);
   if (text.trim().length < MIN_NEW_CHARS) {
-    if (isEnd && sessionId) fs.rmSync(statePath(sessionId), { force: true });
+    if (isEnd && sessionId) captured.remove(sessionId);
     return;
   }
 
@@ -73,10 +42,10 @@ async function capture(data) {
 
   const result = await post("/hook/session", token, payload, TIMEOUT_MS);
   if (result.ok && sessionId) {
-    if (isEnd) fs.rmSync(statePath(sessionId), { force: true });
-    else saveCapturedLines(sessionId, lineCount);
+    if (isEnd) captured.remove(sessionId);
+    else captured.write(sessionId, { lines: lineCount });
   }
-  pruneState();
+  captured.prune();
 }
 
 function captureInBackground(data) {
