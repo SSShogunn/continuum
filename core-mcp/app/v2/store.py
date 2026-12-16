@@ -263,6 +263,66 @@ async def tokens_used_today(conn) -> int:
     )
 
 
+async def get_entities(conn, owner: str, ids: list[int]) -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT id, name, kind, project, summary FROM entity WHERE owner = $1 AND id = ANY($2::bigint[])",
+        owner, ids,
+    )
+    return [dict(row) for row in rows]
+
+
+async def similar_names(conn, owner: str, text: str, threshold: float) -> list[int]:
+    rows = await conn.fetch(
+        "SELECT id FROM entity WHERE owner = $1 AND length(name_norm) >= 4 "
+        "AND word_similarity(name_norm, $2) >= $3 ORDER BY word_similarity(name_norm, $2) DESC, id LIMIT 5",
+        owner, normalize_name(text), threshold,
+    )
+    return [row["id"] for row in rows]
+
+
+async def nearest_entities(conn, owner: str, embedding, cutoff: float, limit: int = 3) -> list[int]:
+    rows = await conn.fetch(
+        "SELECT id FROM entity WHERE owner = $1 AND card_embedding IS NOT NULL "
+        "AND 1 - (card_embedding <=> $2) >= $3 ORDER BY card_embedding <=> $2 LIMIT $4",
+        owner, embedding, cutoff, limit,
+    )
+    return [row["id"] for row in rows]
+
+
+async def ranked_facts(conn, owner: str, entity_ids: list[int], embedding) -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT f.id, f.entity_id, e.name AS entity, e.kind, e.project, f.attribute, "
+        "coalesce(v.name, f.value_text) AS value, f.value_entity_id, f.statement, f.basis, f.valid_from, "
+        "coalesce(1 - (f.embedding <=> $3), 0) AS similarity "
+        "FROM fact f JOIN entity e ON e.id = f.entity_id LEFT JOIN entity v ON v.id = f.value_entity_id "
+        "WHERE f.owner = $1 AND f.valid_to IS NULL "
+        "AND (f.entity_id = ANY($2::bigint[]) OR f.value_entity_id = ANY($2::bigint[])) "
+        "ORDER BY similarity DESC, f.id",
+        owner, entity_ids, embedding,
+    )
+    return [dict(row) for row in rows]
+
+
+async def ranked_notes(conn, owner: str, entity_ids: list[int], embedding) -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT n.id, n.entity_id, e.name AS entity, n.title, n.body "
+        "FROM note n JOIN entity e ON e.id = n.entity_id "
+        "WHERE n.owner = $1 AND n.entity_id = ANY($2::bigint[]) "
+        "ORDER BY coalesce(1 - (n.embedding <=> $3), 0) DESC, n.id",
+        owner, entity_ids, embedding,
+    )
+    return [dict(row) for row in rows]
+
+
+async def instructions(conn, owner: str, project: str = "") -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT slug, project, text FROM instruction WHERE owner = $1 AND project IN ('', $2) "
+        "ORDER BY project, slug",
+        owner, project,
+    )
+    return [dict(row) for row in rows]
+
+
 async def delete_owner(conn, owner: str) -> None:
     async with conn.transaction():
         tables = ("fact", "note", "entity", "attribute", "source", "instruction", "job", "extraction_cache")

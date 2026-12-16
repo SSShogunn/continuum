@@ -12,6 +12,8 @@ from .infra import redis as redis_infra
 from .memory import embeddings, kg, memory, projects, prompt, search, taxonomy
 from .memory.embeddings import embed
 from .memory.hook_session import HookSession
+from . import v2
+from .v2 import hook as v2_hook
 from dotenv import load_dotenv
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -314,6 +316,8 @@ async def hook_context(request: Request) -> Response:
         return Response("Invalid JSON body", status_code=400)
     owner = access_token.client_id
     project = await _hook_project(owner, body)
+    if v2.enabled():
+        return await _hook_context_v2(owner, project, body)
     # Hooks that send a session id get per-session dedup: standing rules once,
     # each memory/fact the first time it matches. Older hooks send none and keep
     # the inject-everything behaviour.
@@ -357,6 +361,29 @@ async def hook_context(request: Request) -> Response:
         owner=owner,
     )
     return JSONResponse({"context": result["context"], "project": project})
+
+
+async def _hook_context_v2(owner: str, project: str, body: dict) -> Response:
+    started = time.perf_counter()
+    async with pg.pool().acquire() as conn:
+        if body.get("event") == "session_start":
+            result = await v2_hook.session_start(conn, owner, project)
+        else:
+            result = await v2_hook.prompt(
+                conn, owner, project, (body.get("query") or "").strip(), embed=embed,
+                recent=body.get("recent") or "",
+                exclude=frozenset(str(item) for item in body.get("exclude") or []),
+                digest=body.get("digest"),
+            )
+    db.log_request(
+        "hook/context",
+        {"event": body.get("event"), "query": (body.get("query") or "")[:200], "project": project},
+        "ok",
+        response=json.dumps({"context": result["context"], "shown": result["shown"]}),
+        duration_ms=(time.perf_counter() - started) * 1000,
+        owner=owner,
+    )
+    return JSONResponse({**result, "project": project})
 
 
 @mcp.custom_route("/hook/session", methods=["POST"])
