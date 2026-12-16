@@ -1,8 +1,6 @@
 import re
 from typing import Literal
 
-RecallTier = Literal["always", "relevance", "manual"]
-
 DEFAULT_RECALL = "relevance"
 
 RECALL_TIER_DESCRIPTIONS: dict[str, str] = {

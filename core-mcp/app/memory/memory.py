@@ -308,24 +308,6 @@ async def list_entries(
     ]
 
 
-async def archive(name: str, owner: str = "") -> bool:
-    async with pg.pool().acquire() as conn:
-        result = await conn.execute(
-            "UPDATE memory SET archived_at = $1 WHERE owner = $2 AND name = $3 AND archived_at IS NULL",
-            datetime.now(timezone.utc), owner, name,
-        )
-    return result != "UPDATE 0"
-
-
-async def restore(name: str, owner: str = "") -> bool:
-    async with pg.pool().acquire() as conn:
-        result = await conn.execute(
-            "UPDATE memory SET archived_at = NULL WHERE owner = $1 AND name = $2 AND archived_at IS NOT NULL",
-            owner, name,
-        )
-    return result != "UPDATE 0"
-
-
 async def list_full(owner: str = "", projects: list[str] | None = None) -> list[dict]:
     params: list = [owner]
     scope = scope_filter(params, projects)
