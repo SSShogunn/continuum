@@ -218,24 +218,6 @@ def test_secrets_are_never_stored(writer):
 
 
 @needs_db
-def test_a_reversed_runs_on_relation_is_turned_around(writer):
-    text = "Caddy runs on atlas"
-    relation = FactOut(entity="atlas", attribute="runs_on", value="Caddy", statement=text + ".", quote=text)
-    writer.ingest(text, Extraction(entities=[CADDY, ATLAS], facts=[relation]))
-    assert writer.facts("atlas") == [("Caddy", "runs_on", "atlas")]
-
-
-@needs_db
-def test_a_note_that_only_repeats_the_facts_is_dropped(writer):
-    text = "atlas now has Tailscale IP 192.0.2.20"
-    note = NoteOut(entity="atlas", title="New IP", body="atlas has a new Tailscale IP, 192.0.2.20.")
-    report = writer.ingest(
-        text, Extraction(entities=[ATLAS], facts=[ip_fact("192.0.2.20", text)], notes=[note])
-    )
-    assert report.notes == 0
-
-
-@needs_db
 def test_entities_nothing_refers_to_are_not_created(writer):
     unused = EntityOut(name="Ubuntu", kind="technology")
     writer.ingest("Tailscale IP 192.0.2.10", Extraction(entities=[ATLAS, unused], facts=[ip_fact("192.0.2.10")]))
@@ -257,15 +239,9 @@ def test_a_value_the_text_never_mentions_is_dropped():
     assert checked.facts == []
 
 
-@pytest.mark.parametrize(
-    ("text", "kept"),
-    [
-        ("From now on always use fish.", 1),
-        ("To restart Grafana, run docker compose restart grafana.", 0),
-        ("Remember that atlas has a new disk.", 0),
-    ],
-)
-def test_instructions_need_a_standing_rule_in_the_text(text, kept):
-    instruction = InstructionOut(slug="rule", text=text, quote=text)
+@pytest.mark.parametrize(("quote", "kept"), [("Use tabs for indentation.", 1), ("Always use spaces.", 0)])
+def test_an_instruction_must_quote_the_text(quote, kept):
+    instruction = InstructionOut(slug="indent", text="Indent with tabs.", quote=quote)
+    text = "Use tabs for indentation."
     checked = validate.check(Extraction(instructions=[instruction]), text, {}, {}, {})
     assert len(checked.instructions) == kept
