@@ -358,6 +358,10 @@ flowchart TD
 
 ### 5.1 Extraction contract
 
+The rules and a few worked examples go in the system message. The input goes in a separate message
+inside `<text>` tags. `kind`, `basis`, `scope` and `value_type` are fixed choices in the schema.
+The model is called through the `openai` SDK, so any OpenAI-compatible endpoint works.
+
 One structured call. Input: the source text, the reference time, and the **relevant registry
 slice**: entities whose names or aliases appear in the text, their existing attributes, and the 30
 most-used attributes. Each entity may also list `aliases`, and a fact with an unlisted attribute
@@ -390,12 +394,14 @@ carries a `value_type`. Output:
 6. Secrets are redacted before the text is stored or sent to the model. This catches known key
    formats and phrases such as "the password is …"; it is not a guarantee.
 7. A fact value must appear in the source text (relations, dates and yes/no values excepted), so
-   the model cannot make up a value.
-8. An instruction needs a quote from the source containing a standing-rule phrase (always, never,
-   from now on, do not, prefer, make sure, whenever, every time, by default, must).
-9. A `runs_on` fact pointing from a machine to a service or project is turned around.
-10. A note is dropped when the fact quotes already cover the text (under 40 characters left).
-11. An entity is created only if a fact or note refers to it, or the text gives it an alias.
+   the model cannot make up a value. A value that was redacted is dropped.
+8. An instruction needs a quote that appears in the source text.
+9. An entity is created only if a fact or note refers to it, or the text gives it an alias.
+
+A check belongs here only if it is true for any input. Wording problems are fixed in the prompt,
+the schema or the examples, and measured with the evals (section 14). Rules written to fix one
+example (a keyword list for instructions, flipping `runs_on`, a length cutoff for repeated notes)
+were tried and removed: the evals showed they did nothing or did harm.
 
 ### 5.3 Name resolution (no LLM)
 
@@ -575,6 +581,30 @@ ones (the atlas IP fixes itself: Oct 16 value closed by Oct 31).
 - `quote` not in source → fact dropped.
 - `recall` returns nothing for a prompt naming no known entity.
 - Closed facts and `inferred` facts never appear in hook output.
+
+### Extraction evals
+
+`core-mcp/evals/run.py` runs 48 made-up cases (`cases.json`) through the real write path against
+a disposable database: 32 to tune against and 16 held back, whose failures are never printed. It
+needs a model key and is not part of CI.
+
+```bash
+uv run python evals/run.py --runs 2
+```
+
+Results on 2026-12-16 with `gpt-5.4-nano`, no reasoning, two runs:
+
+| | Tuning cases passed | Held-back cases passed | Held-back fact recall |
+|---|---|---|---|
+| Before (one message, no examples) | 19, 18 of 32 | 10, 8 of 16 | 6, 5 of 11 |
+| Now | 22, 26 of 32 | 14, 14 of 16 | 11, 10 of 11 |
+
+`gpt-5.4-mini`, low reasoning, a retry that sends rejections back, and an extra prompt rule about
+which thing owns a value were each tried and gave no clear gain.
+
+Known failures: "reinstalled Tailscale on atlas, its IP is now …" gives the new IP to Tailscale,
+so the old one stays current; a relation is dropped when the model leaves its target out of
+`entities`; small details become extra facts.
 
 ### Golden evaluation set
 
