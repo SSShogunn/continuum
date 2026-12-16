@@ -38,8 +38,8 @@ def _judge_prompt(items: list[tuple[str, Entity, list[float]]], candidates: dict
     return (
         "Decide, for each new entity below, whether it refers to the SAME "
         "real-world thing as one of its existing candidate nodes, or is new.\n"
-        "Match only when they are genuinely the same entity (e.g. 'the freyr "
-        "server' == 'freyr', 'peer drop' == 'PeerDrop'). Different things that "
+        "Match only when they are genuinely the same entity (e.g. 'the atlas "
+        "server' == 'atlas', 'peer drop' == 'PeerDrop'). Different things that "
         "merely share a type or context are NOT matches. When unsure, return null "
         "(new) — a wrong merge is worse than a missed one.\n"
         "Return match_id as the chosen candidate's id, or null.\n\n"

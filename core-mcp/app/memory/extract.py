@@ -43,16 +43,16 @@ class ExtractedGraph(BaseModel):
 
 
 _WORKED_EXAMPLE = (
-    "Worked example — for the sentence 'On freyr, Redis was left bound to "
+    "Worked example — for the sentence 'On atlas, Redis was left bound to "
     "0.0.0.0 unauthenticated and still needs requirepass; warp-svc was removed':\n"
-    "  entities: freyr (machine), Redis (service), 0.0.0.0 (network), "
+    "  entities: atlas (machine), Redis (service), 0.0.0.0 (network), "
     "requirepass (config), warp-svc (service)\n"
     "  relations:\n"
-    "    Redis RUNS_ON freyr\n"
+    "    Redis RUNS_ON atlas\n"
     "    Redis BINDS_TO 0.0.0.0\n"
     "    Redis HAS_STATUS unauthenticated   (target may be a short concept)\n"
     "    Redis NEEDS requirepass\n"
-    "    warp-svc REMOVED_FROM freyr\n"
+    "    warp-svc REMOVED_FROM atlas\n"
 )
 
 
@@ -67,7 +67,7 @@ def _build_prompt(text: str, reference_time_iso: str) -> str:
         "- Extract every distinct entity once. Do not create duplicate entities "
         "for the same thing mentioned multiple times.\n"
         "- Keep concrete values as their own entity: use the actual IP address, "
-        "port number, or flag name (e.g. '100.111.19.69', '6379', 'requirepass'), "
+        "port number, or flag name (e.g. '192.0.2.10', '6379', 'requirepass'), "
         "not a vague label like 'the Tailscale IP'.\n"
         "- Capture obligations and follow-ups as NEEDS edges, states as HAS_STATUS "
         "edges, and causes as CAUSED edges. Do not drop security TODOs or the "

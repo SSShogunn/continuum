@@ -52,7 +52,7 @@ def test_normalize_remote(raw, expected):
 
 
 def test_normalize_path_handles_windows_and_trailing_slashes():
-    assert projects.normalize_path("D:\\VSCode\\Stardust\\") == "d:/vscode/stardust"
+    assert projects.normalize_path("D:\\VSCode\\Webshop\\") == "d:/vscode/webshop"
     assert projects.normalize_path("/home/aman/Projects/continuum/") == "/home/aman/Projects/continuum"
 
 
@@ -179,9 +179,9 @@ def test_existing_global_entry_is_updated_in_place(cap):
 
 
 def test_near_duplicate_is_looked_up_across_global_and_project(cap):
-    cap.entries["deploy-setup"] = {"content": "docker compose on freyr", "project": "proj", "recall": "relevance"}
+    cap.entries["deploy-setup"] = {"content": "docker compose on atlas", "project": "proj", "recall": "relevance"}
     cap.near = ("deploy-setup", 0.86)
-    write(cand("deployment", "docker compose on freyr\ncaddy in front"))
+    write(cand("deployment", "docker compose on atlas\ncaddy in front"))
     assert cap.near_scopes == [["", "proj"]]
     assert cap.appended == [("deploy-setup", "caddy in front")]
 
