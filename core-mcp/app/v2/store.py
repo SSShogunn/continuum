@@ -1,4 +1,5 @@
 import hashlib
+import re
 from datetime import datetime
 
 from .registry import SEED, Attribute, normalize_attribute, normalize_name, normalize_value
@@ -204,7 +205,63 @@ async def put_instruction(conn, owner: str, slug: str, text: str, project: str =
     )
 
 
+async def lock_owner(conn, owner: str) -> None:
+    await _lock(conn, "write", owner)
+
+
+async def list_attributes(conn, owner: str) -> tuple[dict[str, Attribute], dict[str, str]]:
+    rows = await conn.fetch("SELECT name, cardinality, value_type FROM attribute WHERE owner = $1", owner)
+    aliases = await conn.fetch("SELECT alias, attribute FROM attribute_alias WHERE owner = $1", owner)
+    return (
+        {row["name"]: Attribute(**row) for row in rows},
+        {row["alias"]: row["attribute"] for row in aliases},
+    )
+
+
+async def names_within(conn, owner: str, text: str) -> list[dict]:
+    flat = normalize_name(text)
+    rows = await conn.fetch(
+        "SELECT e.id, e.name, e.kind, n.norm FROM ("
+        "  SELECT id AS entity_id, name_norm AS norm FROM entity WHERE owner = $1"
+        "  UNION ALL SELECT entity_id, alias_norm FROM entity_alias WHERE owner = $1"
+        ") n JOIN entity e ON e.id = n.entity_id WHERE strpos($2, n.norm) > 0",
+        owner, flat,
+    )
+    return [dict(row) for row in rows if re.search(rf"(?<!\w){re.escape(row['norm'])}(?!\w)", flat)]
+
+
+async def attributes_in_use(conn, owner: str, entity_ids: list[int], limit: int = 30) -> list[str]:
+    rows = await conn.fetch(
+        "SELECT attribute FROM fact WHERE owner = $1 AND valid_to IS NULL GROUP BY attribute "
+        "ORDER BY bool_or(entity_id = ANY($2::bigint[])) DESC, count(*) DESC, attribute LIMIT $3",
+        owner, entity_ids, limit,
+    )
+    return [row["attribute"] for row in rows]
+
+
+async def cache_get(conn, key: str) -> str | None:
+    return await conn.fetchval("SELECT response::text FROM extraction_cache WHERE key = $1", key)
+
+
+async def cache_put(
+    conn, owner: str, key: str, model: str, prompt_version: str, response: str, tokens_in: int, tokens_out: int
+) -> None:
+    await conn.execute(
+        "INSERT INTO extraction_cache (owner, key, model, prompt_version, response, tokens_in, tokens_out) "
+        "VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7) ON CONFLICT (key) DO NOTHING",
+        owner, key, model, prompt_version, response, tokens_in, tokens_out,
+    )
+
+
+async def tokens_used_today(conn) -> int:
+    return await conn.fetchval(
+        "SELECT coalesce(sum(tokens_in + tokens_out), 0) FROM extraction_cache "
+        "WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
+    )
+
+
 async def delete_owner(conn, owner: str) -> None:
     async with conn.transaction():
-        for table in ("fact", "note", "entity", "attribute", "source", "instruction", "job"):
+        tables = ("fact", "note", "entity", "attribute", "source", "instruction", "job", "extraction_cache")
+        for table in tables:
             await conn.execute(f"DELETE FROM {table} WHERE owner = $1", owner)

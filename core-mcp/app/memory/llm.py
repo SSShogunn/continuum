@@ -43,9 +43,9 @@ def is_transient_failure(exc: BaseException) -> bool:
     retry=retry_if_exception(is_transient_failure),
     reraise=True,
 )
-async def structured[T: BaseModel](prompt: str, response_model: type[T]) -> T:
+async def structured_with_usage[T: BaseModel](prompt: str, response_model: type[T]) -> tuple[T, int, int]:
     model, kwargs = _provider_config()
-    return await client.chat.completions.create(
+    result, completion = await client.chat.completions.create_with_completion(
         model=model,
         messages=[{"role": "user", "content": prompt}],
         response_model=response_model,
@@ -54,3 +54,10 @@ async def structured[T: BaseModel](prompt: str, response_model: type[T]) -> T:
         _skip_mcp_handler=True,
         **kwargs,
     )
+    usage = completion.usage
+    return result, usage.prompt_tokens, usage.completion_tokens
+
+
+async def structured[T: BaseModel](prompt: str, response_model: type[T]) -> T:
+    result, _, _ = await structured_with_usage(prompt, response_model)
+    return result

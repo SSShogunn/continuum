@@ -1,0 +1,106 @@
+from collections import Counter
+from datetime import datetime, timezone
+from typing import NamedTuple
+
+from ..memory import embeddings
+from . import resolve, store, validate
+from .extract import extract
+from .registry import normalize_name
+
+MIN_NOTE_SOURCE = 80
+
+
+class Report(NamedTuple):
+    facts: Counter
+    notes: int
+    instructions: int
+    rejected: list[str]
+
+
+def _valid_from(value: str | None, reference_time: datetime) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return reference_time
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return min(parsed, reference_time)
+
+
+async def ingest(
+    conn,
+    owner: str,
+    text: str,
+    *,
+    kind: str = "save",
+    project: str = "",
+    reference_time: datetime | None = None,
+    call=None,
+    embed=None,
+) -> Report:
+    text = text.strip()
+    reference_time = reference_time or datetime.now(timezone.utc)
+    embed = embed or embeddings.embed
+
+    await store.seed_attributes(conn, owner)
+    source_id, _ = await store.add_source(conn, owner, kind, text, project)
+    extraction = await extract(
+        conn, owner, text, project=project, reference_time=reference_time, call=call
+    )
+
+    attributes, attribute_aliases = await store.list_attributes(conn, owner)
+    mentioned = await store.names_within(conn, owner, text)
+    checked = validate.check(
+        extraction, text, attributes, attribute_aliases, {row["norm"] for row in mentioned}
+    )
+
+    cards = {
+        norm: await embed(f"{e.name} ({e.kind}): {e.summary}") for norm, e in checked.entities.items()
+    }
+    statements = [await embed(item.fact.statement) for item in checked.facts]
+    bodies = [await embed(f"{note.title}\n{note.body}") for note in checked.notes]
+
+    outcomes: Counter = Counter()
+    notes = 0
+    async with conn.transaction():
+        await store.lock_owner(conn, owner)
+        ids = await resolve.entity_ids(conn, owner, checked.entities, project, cards)
+
+        async def entity_id(name: str) -> int:
+            return ids.get(normalize_name(name)) or await store.find_entity(conn, owner, name)
+
+        dated = sorted(
+            ((_valid_from(item.fact.valid_from, reference_time), item, vector)
+             for item, vector in zip(checked.facts, statements)),
+            key=lambda entry: entry[0],
+        )
+        for valid_from, (fact, proposed), vector in dated:
+            attribute = await store.ensure_attribute(conn, owner, proposed.name, proposed.value_type)
+            is_relation = attribute.value_type == "entity"
+            outcomes[await store.put_fact(
+                conn, owner, await entity_id(fact.entity), attribute,
+                statement=fact.statement.strip(), quote=fact.quote, basis=fact.basis,
+                value_text=None if is_relation else fact.value.strip(),
+                value_entity_id=await entity_id(fact.value) if is_relation else None,
+                valid_from=valid_from, source_id=source_id, embedding=vector,
+            )] += 1
+
+        for note, vector in zip(checked.notes, bodies):
+            await store.put_note(
+                conn, owner, await entity_id(note.entity), note.title.strip(), note.body, source_id, vector
+            )
+            notes += 1
+
+        for instruction in checked.instructions:
+            scope = project if instruction.scope == "project" else ""
+            await store.put_instruction(conn, owner, instruction.slug, instruction.text, scope)
+
+        kept_nothing = not (checked.facts or checked.notes or checked.instructions)
+        if kept_nothing and kind != "capture" and len(text) >= MIN_NOTE_SOURCE:
+            target = next(iter(ids.values()), None) or next((row["id"] for row in mentioned), None)
+            if target is not None:
+                title = text.splitlines()[0][:80]
+                await store.put_note(conn, owner, target, title, text[: validate.MAX_NOTE], source_id)
+                notes += 1
+
+    return Report(outcomes, notes, len(checked.instructions), checked.rejected)

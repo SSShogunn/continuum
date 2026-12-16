@@ -283,6 +283,7 @@ instruction (
 
 extraction_cache (
   key            text primary key,
+  owner          text not null,
   model          text not null,
   prompt_version text not null,
   response       jsonb not null,
@@ -359,7 +360,8 @@ flowchart TD
 
 One structured call. Input: the source text, the reference time, and the **relevant registry
 slice**: entities whose names or aliases appear in the text, their existing attributes, and the 30
-most-used attributes. Output:
+most-used attributes. Each entity may also list `aliases`, and a fact with an unlisted attribute
+carries a `value_type`. Output:
 
 ```json
 {
@@ -381,8 +383,9 @@ most-used attributes. Output:
 3. The value must match the attribute's `value_type`. New attributes get a type from the
    extractor and a cardinality from the seed list, defaulting to `many`.
 4. `statement` ≤ 300 chars, note `body` ≤ 2,000 chars, instruction `text` ≤ 600 chars.
-5. A source chunk with meaningful text that yields no facts is kept as a note on its closest
-   entity, so a missed extraction never loses knowledge.
+5. A deliberate save or replay of 80 characters or more that yields nothing is kept as a note on
+   its closest entity, so a missed extraction never loses knowledge. Session captures are not,
+   because that would store conversation noise.
 
 ### 5.3 Name resolution (no LLM)
 
@@ -407,8 +410,9 @@ order safe.
 
 ### 5.5 Cost controls
 
-- **Cache:** key = `sha256(source text + prompt_version + model + registry-slice hash)`. Re-runs
-  of validation, resolution and upsert rules read from cache and cost nothing.
+- **Cache:** key = `sha256(owner + model + prompt_version + project + source text)`. The registry
+  slice is left out on purpose: it changes as entities are written, which would make every re-run
+  miss. Re-runs of validation, resolution and upsert rules read from cache and cost nothing.
 - **Budget guard:** before each call, sum `tokens_in + tokens_out` from `extraction_cache` for
   today; refuse above `CONTINUUM_LLM_DAILY_TOKENS` (default 2,000,000). The job is re-queued for
   the next day with `run_after`.

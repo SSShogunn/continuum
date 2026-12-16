@@ -152,6 +152,7 @@ def upgrade() -> None:
         """
         CREATE TABLE extraction_cache (
             key            TEXT        PRIMARY KEY,
+            owner          TEXT        NOT NULL,
             model          TEXT        NOT NULL,
             prompt_version TEXT        NOT NULL,
             response       JSONB       NOT NULL,

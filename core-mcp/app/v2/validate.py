@@ -1,0 +1,152 @@
+import ipaddress
+import re
+from datetime import date
+from typing import NamedTuple
+
+from .extract import EntityOut, Extraction, FactOut, InstructionOut, NoteOut
+from .registry import Attribute, normalize_name
+from .resolve import attribute_for
+
+ENTITY_KINDS = frozenset(
+    {"person", "organization", "project", "machine", "service", "technology", "network", "place"}
+)
+MAX_NAME_WORDS = 6
+MAX_STATEMENT = 300
+MAX_NOTE = 2000
+MAX_INSTRUCTION = 600
+MAX_TEXT_VALUE = 200
+
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_VERSION = re.compile(r"v?\d+(\.\d+)*([-+.][\w.]+)?", re.IGNORECASE)
+_DOTTED_NUMBER = re.compile(r"v?\d+(\.\d+)*", re.IGNORECASE)
+_URL = re.compile(r"([a-z][a-z0-9+.-]*://\S+|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?(/\S*)?)", re.IGNORECASE)
+_PATH_START = re.compile(r"(/|~|\./|\.\./|[A-Za-z]:[\\/])")
+_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+class CheckedFact(NamedTuple):
+    fact: FactOut
+    attribute: Attribute
+
+
+class Checked(NamedTuple):
+    entities: dict[str, EntityOut]
+    facts: list[CheckedFact]
+    notes: list[NoteOut]
+    instructions: list[InstructionOut]
+    rejected: list[str]
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def is_entity_name(name: str) -> bool:
+    name = name.strip()
+    return bool(
+        name
+        and len(name.split()) <= MAX_NAME_WORDS
+        and not _is_ip(name)
+        and "://" not in name
+        and not _PATH_START.match(name)
+        and not _DATE.search(name)
+        and not _DOTTED_NUMBER.fullmatch(name)
+    )
+
+
+def value_matches(value: str, value_type: str) -> bool:
+    value = value.strip()
+    if not value or len(value) > MAX_TEXT_VALUE:
+        return False
+    if value_type == "ip":
+        return _is_ip(value)
+    if value_type == "port":
+        return value.isdigit() and 0 < int(value) < 65536
+    if value_type == "url":
+        return bool(_URL.fullmatch(value))
+    if value_type == "path":
+        return "/" in value or "\\" in value or bool(_PATH_START.match(value))
+    if value_type == "date":
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            return False
+    if value_type == "number":
+        try:
+            float(value)
+        except ValueError:
+            return False
+    if value_type == "bool":
+        return value.casefold() in {"true", "false", "yes", "no"}
+    if value_type == "version":
+        return bool(_VERSION.fullmatch(value))
+    if value_type == "entity":
+        return is_entity_name(value)
+    return True
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def check(
+    extraction: Extraction,
+    source: str,
+    attributes: dict[str, Attribute],
+    attribute_aliases: dict[str, str],
+    known_entities: set[str],
+) -> Checked:
+    rejected: list[str] = []
+    entities: dict[str, EntityOut] = {}
+    for entity in extraction.entities:
+        if entity.kind not in ENTITY_KINDS or not is_entity_name(entity.name):
+            rejected.append(f"entity {entity.name!r}")
+            continue
+        aliases = [alias for alias in entity.aliases if is_entity_name(alias)]
+        entities.setdefault(normalize_name(entity.name), entity.model_copy(update={"aliases": aliases}))
+
+    names = set(known_entities) | set(entities)
+    names |= {normalize_name(alias) for entity in entities.values() for alias in entity.aliases}
+    flat_source = _flat(source)
+
+    facts: list[CheckedFact] = []
+    for fact in extraction.facts:
+        attribute = attribute_for(fact.attribute, fact.value_type, attributes, attribute_aliases)
+        if not fact.quote.strip() or _flat(fact.quote) not in flat_source:
+            reason = "quote is not in the source"
+        elif normalize_name(fact.entity) not in names:
+            reason = "unknown entity"
+        elif not value_matches(fact.value, attribute.value_type):
+            reason = f"value is not a {attribute.value_type}"
+        elif attribute.value_type == "entity" and normalize_name(fact.value) not in names:
+            reason = "value is an unknown entity"
+        elif not fact.statement.strip() or len(fact.statement) > MAX_STATEMENT:
+            reason = "statement is empty or too long"
+        elif not attribute.name:
+            reason = "no attribute name"
+        else:
+            basis = "stated" if fact.basis == "stated" else "inferred"
+            facts.append(CheckedFact(fact.model_copy(update={"basis": basis}), attribute))
+            continue
+        rejected.append(f"fact {fact.entity!r} {fact.attribute!r} {fact.value!r}: {reason}")
+
+    notes: list[NoteOut] = []
+    for note in extraction.notes:
+        if normalize_name(note.entity) in names and note.title.strip() and note.body.strip():
+            notes.append(note.model_copy(update={"body": note.body.strip()[:MAX_NOTE]}))
+        else:
+            rejected.append(f"note {note.title!r}")
+
+    instructions: list[InstructionOut] = []
+    for instruction in extraction.instructions:
+        slug = _SLUG.sub("-", instruction.slug.casefold()).strip("-")
+        if slug and 0 < len(instruction.text.strip()) <= MAX_INSTRUCTION:
+            instructions.append(instruction.model_copy(update={"slug": slug, "text": instruction.text.strip()}))
+        else:
+            rejected.append(f"instruction {instruction.slug!r}")
+
+    return Checked(entities, facts, notes, instructions, rejected)
