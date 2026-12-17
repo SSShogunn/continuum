@@ -100,7 +100,8 @@ Relations point from the dependent thing to its host, for example Caddy runs_on 
 The value of an entity attribute must be the name of an entity.
 `quote` must be copied exactly from the text.
 
-Record every value the text states, including URLs, ports and paths.
+Record every value the text states, including URLs, ports and paths. When the text says something
+was replaced, moved away from or dropped, record only what holds now. The old value is not a fact.
 
 notes: a how-to, or a decision with its reasons, that does not fit in one fact. Never write a note
 that only repeats a fact.
@@ -121,6 +122,10 @@ facts: Billing runs_on vega; Billing part_of Orion
 entities: Mira (person), Orion (project)
 facts: Mira works_on Orion
 instructions: "Send diffs rather than whole files.", quote "Send me diffs rather than whole files."
+
+<text>The Cart service switched its cache from Memcached to Valkey last week.</text>
+entities: Cart (service), Valkey (technology)
+facts: Cart uses Valkey
 
 <text>To clear a stuck Prometheus on vega, delete the lock file and then start it. Starting alone
 fails because the old lock is still there.</text>
