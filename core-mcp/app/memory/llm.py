@@ -1,56 +1,44 @@
 import os
+from functools import lru_cache
 
 import instructor
-import litellm
-from instructor.core.exceptions import InstructorRetryException
+from openai import AsyncOpenAI
 from pydantic import BaseModel
-from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
-
-litellm.drop_params = True
-
-client = instructor.from_litellm(litellm.acompletion)
 
 
-def _provider_config() -> tuple[str, dict]:
-    model = os.environ.get("CONTINUUM_FACT_EXTRACTION_MODEL", "")
+@lru_cache(maxsize=4)
+def _client(api_key: str, base_url: str) -> instructor.AsyncInstructor:
+    client = AsyncOpenAI(api_key=api_key, base_url=base_url or None, max_retries=2, timeout=60)
+    return instructor.from_openai(client, mode=instructor.Mode.JSON_SCHEMA)
+
+
+def model_name() -> str:
+    return os.environ.get("CONTINUUM_FACT_EXTRACTION_MODEL", "").removeprefix("openai/")
+
+
+async def structured_with_usage[T: BaseModel](
+    prompt: str, response_model: type[T], system: str = ""
+) -> tuple[T, int, int]:
+    model = model_name()
     api_key = os.environ.get("CONTINUUM_FACT_EXTRACTION_API_KEY", "")
     if not model or not api_key:
         raise RuntimeError("CONTINUUM_FACT_EXTRACTION_MODEL/API_KEY is not set")
-    kwargs: dict = {"api_key": api_key}
-    api_base = os.environ.get("CONTINUUM_FACT_EXTRACTION_API_BASE", "")
-    if api_base:
-        kwargs["api_base"] = api_base
-    return model, kwargs
-
-_TRANSIENT_EXCEPTIONS = (
-    litellm.exceptions.RateLimitError,
-    litellm.exceptions.APIConnectionError,
-    litellm.exceptions.Timeout,
-)
-
-
-def is_transient_failure(exc: BaseException) -> bool:
-    if not isinstance(exc, InstructorRetryException):
-        return False
-    if isinstance(exc.__cause__, _TRANSIENT_EXCEPTIONS):
-        return True
-    return bool(exc.failed_attempts) and isinstance(exc.failed_attempts[-1].exception, _TRANSIENT_EXCEPTIONS)
-
-
-@retry(
-    stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=1, min=2, max=10),
-    retry=retry_if_exception(is_transient_failure),
-    reraise=True,
-)
-async def structured[T: BaseModel](prompt: str, response_model: type[T]) -> T:
-    model, kwargs = _provider_config()
-    return await client.chat.completions.create(
+    messages = [{"role": "system", "content": system}] if system else []
+    messages.append({"role": "user", "content": prompt})
+    effort = os.environ.get("CONTINUUM_FACT_EXTRACTION_REASONING_EFFORT", "none")
+    result, completion = await _client(
+        api_key, os.environ.get("CONTINUUM_FACT_EXTRACTION_API_BASE", "")
+    ).chat.completions.create_with_completion(
         model=model,
-        messages=[{"role": "user", "content": prompt}],
+        messages=messages,
         response_model=response_model,
         max_retries=2,
-        reasoning_effort="none",
-        _skip_mcp_handler=True,
-        **kwargs,
+        **({"reasoning_effort": effort} if effort else {}),
     )
+    usage = completion.usage
+    return result, usage.prompt_tokens, usage.completion_tokens
+
+
+async def structured[T: BaseModel](prompt: str, response_model: type[T]) -> T:
+    result, _, _ = await structured_with_usage(prompt, response_model)
+    return result

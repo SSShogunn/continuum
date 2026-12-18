@@ -67,29 +67,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-
-  worker:
-    build: ./core-mcp
-    container_name: continuum-worker
-    restart: unless-stopped
-    volumes:
-      - ./core-mcp:/app
-      - core-mcp-venv:/app/.venv
-      - fastembed-cache:/fastembed_cache
-    environment:
-      FASTEMBED_CACHE_PATH: /fastembed_cache
-    env_file:
-      - ./core-mcp/.env
-    command: ["uv", "run", "arq", "app.worker.WorkerSettings"]
-    depends_on:
-      core-mcp:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
 
   postgres:
     image: pgvector/pgvector:pg16
@@ -110,25 +87,8 @@ services:
       retries: 5
       start_period: 30s
 
-  redis:
-    image: redis:7-alpine
-    container_name: continuum-redis
-    restart: unless-stopped
-    environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-
 volumes:
   frontend-node-modules:
   core-mcp-venv:
   fastembed-cache:
   postgres-data:
-  redis-data:

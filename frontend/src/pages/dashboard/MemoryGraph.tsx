@@ -14,7 +14,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { ALL_PROJECTS, GLOBAL, projectLabel, useProject } from "@/lib/project-context";
+import { projectLabel, useProject } from "@/lib/project-context";
 import { useTheme } from "@/lib/theme-context";
 import { useApiClient } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -40,7 +40,7 @@ import {
 interface ApiNode {
   id: number;
   name: string;
-  type: string;
+  kind: string;
   summary: string;
 }
 
@@ -48,9 +48,8 @@ interface ApiEdge {
   id: number;
   source: number;
   target: number;
-  predicate: string;
-  fact: string;
-  episode_name: string;
+  attribute: string;
+  statement: string;
 }
 
 interface Relation {
@@ -61,7 +60,6 @@ interface Relation {
   otherType: string;
   outgoing: boolean;
   fact: string;
-  episode: string;
 }
 
 const RAIL_PAGE = 150;
@@ -72,7 +70,7 @@ function readablePredicate(predicate: string) {
 
 export default function MemoryGraphPage() {
   const api = useApiClient();
-  const { project, projects, globalCount } = useProject();
+  const { project } = useProject();
   const { resolvedTheme } = useTheme();
 
   const [nodes, setNodes] = useState<ApiNode[]>([]);
@@ -122,22 +120,14 @@ export default function MemoryGraphPage() {
 
   const typeCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const n of nodes) counts.set(n.type, (counts.get(n.type) ?? 0) + 1);
+    for (const n of nodes) counts.set(n.kind, (counts.get(n.kind) ?? 0) + 1);
     return counts;
   }, [nodes]);
 
-  // Taxonomy order first so the legend never reshuffles, then anything the
-  // extractor produced that the frontend taxonomy hasn't caught up with.
-  const presentTypes = useMemo(() => {
-    const known = new Set<string>(ENTITY_TYPES);
-    return [
-      ...ENTITY_TYPES.filter((t) => typeCounts.has(t)),
-      ...[...typeCounts.keys()].filter((t) => !known.has(t)).sort(),
-    ];
-  }, [typeCounts]);
+  const presentTypes = useMemo(() => ENTITY_TYPES.filter((t) => typeCounts.has(t)), [typeCounts]);
 
   const visible = useMemo(() => {
-    const visibleNodes = nodes.filter((n) => !hiddenTypes.has(n.type));
+    const visibleNodes = nodes.filter((n) => !hiddenTypes.has(n.kind));
     const ids = new Set(visibleNodes.map((n) => n.id));
     const visibleEdges = edges.filter((e) => ids.has(e.source) && ids.has(e.target));
 
@@ -150,14 +140,14 @@ export default function MemoryGraphPage() {
     const graphNodes: GraphNodeInput[] = visibleNodes.map((n) => ({
       id: String(n.id),
       label: n.name,
-      type: n.type,
+      type: n.kind,
       degree: degree.get(n.id) ?? 0,
     }));
     const graphEdges: GraphEdgeInput[] = visibleEdges.map((e) => ({
       id: String(e.id),
       source: String(e.source),
       target: String(e.target),
-      predicate: e.predicate,
+      predicate: e.attribute,
     }));
 
     return { visibleEdges, graphNodes, graphEdges };
@@ -181,23 +171,21 @@ export default function MemoryGraphPage() {
       if (!map.has(target)) map.set(target, []);
       map.get(source)!.push({
         id: `${e.id}-out`,
-        predicate: e.predicate,
+        predicate: e.attribute,
         otherId: target,
         otherName: targetNode.name,
-        otherType: targetNode.type,
+        otherType: targetNode.kind,
         outgoing: true,
-        fact: e.fact,
-        episode: e.episode_name,
+        fact: e.statement,
       });
       map.get(target)!.push({
         id: `${e.id}-in`,
-        predicate: e.predicate,
+        predicate: e.attribute,
         otherId: source,
         otherName: sourceNode.name,
-        otherType: sourceNode.type,
+        otherType: sourceNode.kind,
         outgoing: false,
-        fact: e.fact,
-        episode: e.episode_name,
+        fact: e.statement,
       });
     }
     return map;
@@ -212,12 +200,6 @@ export default function MemoryGraphPage() {
   );
 
   const hubs = useMemo(() => ranked.filter((n) => n.degree > 0).slice(0, 5), [ranked]);
-
-  const memoryCount = useMemo(() => {
-    if (scope === ALL_PROJECTS) return globalCount + projects.reduce((sum, p) => sum + p.memories, 0);
-    if (scope === GLOBAL) return globalCount;
-    return projects.find((p) => p.project === scope)?.memories ?? 0;
-  }, [scope, projects, globalCount]);
 
   const query = search.trim().toLowerCase();
 
@@ -486,8 +468,8 @@ export default function MemoryGraphPage() {
           ) : nodes.length === 0 ? (
             <EmptyState
               icon={Share2}
-              title="No cross-references filed yet"
-              description={`Nothing in ${scopeLabel} has been decomposed into entities. Save a memory that names people, machines, or projects and its relationships get plotted here.`}
+              title="Nothing to plot yet"
+              description={`Nothing in ${scopeLabel} is filed yet. Save something that names people, machines or projects and they get plotted here.`}
               className="h-full"
             />
           ) : visible.graphNodes.length === 0 ? (
@@ -526,7 +508,6 @@ export default function MemoryGraphPage() {
                 open={summaryOpen}
                 onToggle={() => setSummaryOpen((v) => !v)}
                 scopeLabel={scopeLabel}
-                memories={memoryCount}
                 entities={visible.graphNodes.length}
                 relations={visible.graphEdges.length}
                 types={presentTypes.map((type) => ({
@@ -584,7 +565,7 @@ export default function MemoryGraphPage() {
               <div className="flex items-start gap-2 border-b p-4">
                 <span
                   className="mt-1.5 size-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: entityColor(selectedNode.type, resolvedTheme) }}
+                  style={{ backgroundColor: entityColor(selectedNode.kind, resolvedTheme) }}
                 />
                 <div className="min-w-0 flex-1">
                   <h2 className="font-heading text-base leading-snug font-semibold break-words">
@@ -592,7 +573,7 @@ export default function MemoryGraphPage() {
                   </h2>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <Badge variant="secondary" className="font-mono text-[10px]">
-                      {selectedNode.type}
+                      {selectedNode.kind}
                     </Badge>
                     <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
                       {selectedRelations.length} relation
@@ -668,11 +649,6 @@ export default function MemoryGraphPage() {
                             {r.fact}
                           </p>
                         )}
-                        {r.episode && (
-                          <p className="mt-1.5 font-mono text-[10px] text-muted-foreground/70">
-                            filed under {r.episode}
-                          </p>
-                        )}
                       </li>
                     ))}
                   </ul>
@@ -690,7 +666,6 @@ function KnowledgeSummary({
   open,
   onToggle,
   scopeLabel,
-  memories,
   entities,
   relations,
   types,
@@ -701,7 +676,6 @@ function KnowledgeSummary({
   open: boolean;
   onToggle: () => void;
   scopeLabel: string;
-  memories: number;
   entities: number;
   relations: number;
   types: { type: string; count: number; color: string }[];
@@ -711,7 +685,6 @@ function KnowledgeSummary({
 }) {
   const typeTotal = types.reduce((sum, t) => sum + t.count, 0);
   const figures = [
-    ["Memories", memories],
     ["Entities", entities],
     ["Relations", relations],
   ] as const;
@@ -740,7 +713,7 @@ function KnowledgeSummary({
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
           >
-            <div className="grid grid-cols-3 border-t">
+            <div className="grid grid-cols-2 border-t">
               {figures.map(([label, value]) => (
                 <div key={label} className="px-3 py-2.5 not-last:border-r">
                   <p className="font-heading text-xl leading-none font-semibold tabular-nums">{value}</p>

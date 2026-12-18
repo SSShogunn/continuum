@@ -424,11 +424,11 @@ export default function Home() {
               controls={playing}
               preload="none"
               playsInline
-              aria-label="Continuum demo: capturing a session, injecting memory into the next prompt, and building the knowledge graph"
+              aria-label="Continuum demo: saving a memory, injecting it into the next prompt, and building the knowledge graph"
             />
           </div>
           <p className={styles.videoCaption}>
-            89 seconds: a session is captured, memory is injected into the next prompt, and the
+            89 seconds: a memory is saved, injected into the next prompt, and the
             knowledge graph fills in.
           </p>
         </div>

@@ -72,11 +72,9 @@ export default function Privacy() {
               prompt appear in your activity log.
             </p>
             <p>
-              <strong>Session captures.</strong> If session capture is on, the plugin sends the
-              recent conversation from a Claude Code session so durable facts can be pulled out of
-              it. The transcript is processed and discarded; only the facts extracted from it are
-              kept, as memories. Before sending prompts or transcripts, the plugin removes common
-              password and key patterns. It cannot recognise every secret.
+              <strong>Secrets.</strong> Before sending prompts, the plugin removes common password
+              and key patterns. It cannot recognise every secret. The plugin does not upload your
+              conversations; memory is only written when the assistant or you save it.
             </p>
             <p>
               <strong>Activity logs.</strong> Each tool call your clients make: the tool name, its

@@ -12,16 +12,15 @@ instead of starting from zero every time.
 
 ## Features
 
-- **Persistent memory** — save, search, list and delete entries, each scoped to one project or
-  global, with a category (rule, preference, decision, fact, …).
+- **Persistent memory** — save and search facts, notes and standing instructions, each scoped to
+  one project or global.
 - **Automatic projects** — the plugin detects the git repo you're in, so the same repo is the same
   project on every machine.
-- **Knowledge graph** — saved memories are extracted into entities and one-sentence facts.
-  Facts a newer memory contradicts are marked no-longer-true instead of deleted.
+- **Facts with time** — memory is stored as facts about things, each with the time it was true.
+  A newer value closes the older one instead of overwriting it, so the history stays.
+- **Decisions with reasons** — the assistant is told to save what you decide together with why.
 - **Auto-injected context** — the Claude Code plugin adds relevant memory to every prompt,
   without the model having to call a tool.
-- **Session capture** — the plugin also saves durable facts from your sessions and merges them
-  into existing entries instead of duplicating.
 - **OAuth 2.0** — PKCE with dynamic client registration; works with Claude.ai out of the box.
 
 How the memory pipeline and plugin work: [docs/architecture.md](docs/architecture.md).
@@ -30,10 +29,10 @@ How the memory pipeline and plugin work: [docs/architecture.md](docs/architectur
 
 | Layer | Built with |
 |---|---|
-| MCP server | Python, FastMCP, arq worker |
+| MCP server | Python, FastMCP |
 | API | Python, FastAPI, Clerk auth |
 | Frontend | React, Vite, TypeScript |
-| Data | Postgres + pgvector, Redis |
+| Data | Postgres + pgvector |
 | Claude Code plugin | Node hooks (no dependencies) |
 | Infra | Docker Compose |
 
@@ -49,7 +48,7 @@ How the memory pipeline and plugin work: [docs/architecture.md](docs/architectur
      ```
    - **Claude.ai:** Settings → Connectors → Add custom connector → `https://continuum-mcp.sshogunn.org/mcp`
 
-The plugin brings the memory tools, context on every prompt and session capture. Tokens expire
+The plugin brings the memory tools and relevant context on every prompt. Tokens expire
 after one year; passwords and keys matching common patterns are removed before anything is sent.
 The plugin tells you at session start when a newer version is out; update steps and version pinning
 are on the [releases page](https://github.com/SSShogunn/continuum/releases).
@@ -58,15 +57,17 @@ are on the [releases page](https://github.com/SSShogunn/continuum/releases).
 
 | Tool | What it does |
 |---|---|
-| `memory_save` | Save, overwrite or append to an entry (`project` and `category` set where it lives). |
-| `memory_search` | Semantic search over a project plus global memories, with matching knowledge-graph facts. |
-| `memory_list` / `memory_delete` | List entries, delete one. |
+| `memory_save` | Save plain sentences (facts, notes, decisions with reasons) or a standing instruction. |
+| `memory_search` | Look up what is known about the things a query names: current facts and notes. |
+| `memory_history` | Every fact ever recorded about one thing, including ones no longer true. |
+| `memory_forget` | Mark a fact as no longer true, or delete a note or an instruction. |
+| `memory_list` | The things memory knows about in a project, plus its instructions. |
 | `memory_list_projects` | List your projects. |
 
 ## Run it locally
 
 Needs Docker, a free [Clerk](https://clerk.com) app, and an LLM API key for fact extraction
-(any [litellm provider](https://docs.litellm.ai/docs/providers)).
+(OpenAI, or any OpenAI-compatible endpoint).
 
 ```bash
 # 1. Env files — each .env.example documents every variable
@@ -75,7 +76,7 @@ cp core-mcp/.env.example core-mcp/.env
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 
-# 2. Secrets: POSTGRES_PASSWORD, REDIS_PASSWORD and CONTINUUM_INTERNAL_SECRET (the last must
+# 2. Secrets: POSTGRES_PASSWORD and CONTINUUM_INTERNAL_SECRET (the last must
 #    match in backend/.env and core-mcp/.env)
 openssl rand -hex 32
 
@@ -105,7 +106,7 @@ node --test plugin/test/plugin.test.js
 ## Project structure
 
 ```
-core-mcp/   MCP server, memory pipeline, knowledge graph, arq worker (FastMCP)
+core-mcp/   MCP server and memory: extraction, validation, storage, retrieval (FastMCP)
 backend/    Web API: Clerk auth, OAuth, token management (FastAPI)
 frontend/   Dashboard, connect flow and landing page (React + Vite)
 plugin/     Claude Code plugin: hooks and memory server settings (Node) + tests

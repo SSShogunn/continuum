@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 860" width="980" height="860" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <title id="t">Continuum concepts as a card index</title>
+  <desc id="d">An index card for atlas shows an entity, attributes, facts and a relation to a Caddy card. A stapled page is a note, a sticky note on a monitor is an instruction, and a receipt is the source.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#c75b00"/>
+    </marker>
+  </defs>
+
+  <rect width="980" height="860" rx="16" fill="#fafaf7"/>
+  <text x="60" y="44" font-size="20" font-weight="700" fill="#1f2328">Continuum memory as a card index</text>
+
+  <g transform="rotate(-1 310 445)">
+    <rect x="76" y="340" width="472" height="210" rx="4" fill="#fff6c9" stroke="#8a6d00" stroke-width="2"/>
+    <text x="100" y="408" font-size="16" font-weight="700" fill="#1f2328">Echo Dot stereo streaming</text>
+    <text x="100" y="434" font-size="14" fill="#3b3f45">Pair both Dots over Bluetooth.</text>
+    <text x="100" y="456" font-size="14" fill="#3b3f45">Combine them into one stereo output with PipeWire.</text>
+    <text x="100" y="478" font-size="14" fill="#3b3f45">Check the output after every reboot.</text>
+    <text x="100" y="516" font-size="12.5" font-style="italic" fill="#6b5a1a">Too long for one line, so it is a note, not a fact.</text>
+  </g>
+
+  <rect x="60" y="70" width="500" height="300" rx="8" fill="#ffffff" stroke="#2f6fed" stroke-width="3"/>
+  <text x="90" y="112" font-size="28" font-weight="700" fill="#1f2328">atlas</text>
+  <rect x="180" y="93" width="80" height="24" rx="12" fill="none" stroke="#2f6fed" stroke-width="1.5"/>
+  <text x="220" y="110" font-size="13" text-anchor="middle" fill="#2f6fed">machine</text>
+  <line x1="60" y1="130" x2="560" y2="130" stroke="#d64545" stroke-width="1.5"/>
+
+  <line x1="76" y1="179" x2="544" y2="179" stroke="#d5d9e0"/>
+  <line x1="76" y1="224" x2="544" y2="224" stroke="#d5d9e0"/>
+  <line x1="76" y1="269" x2="544" y2="269" stroke="#d5d9e0"/>
+  <line x1="76" y1="314" x2="544" y2="314" stroke="#d5d9e0"/>
+  <line x1="76" y1="359" x2="544" y2="359" stroke="#d5d9e0"/>
+
+  <rect x="76" y="143" width="124" height="28" rx="5" fill="#f5ecfa" stroke="#8e44ad" stroke-width="1.5"/>
+  <text x="88" y="162" font-size="14" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#5b2a74">os</text>
+  <rect x="214" y="143" width="232" height="28" rx="5" fill="#eaf7f0" stroke="#17804a" stroke-width="1.5"/>
+  <text x="226" y="162" font-size="15" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#1f2328">Ubuntu 24.04</text>
+
+  <rect x="76" y="188" width="124" height="28" rx="5" fill="#f5ecfa" stroke="#8e44ad" stroke-width="1.5"/>
+  <text x="88" y="207" font-size="14" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#5b2a74">runs</text>
+  <rect x="214" y="188" width="232" height="28" rx="5" fill="#fff1e3" stroke="#c75b00" stroke-width="2"/>
+  <text x="226" y="207" font-size="15" font-weight="700" fill="#1f2328">Caddy</text>
+  <line x1="446" y1="202" x2="656" y2="202" stroke="#c75b00" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <rect x="76" y="233" width="124" height="28" rx="5" fill="#f5ecfa" stroke="#8e44ad" stroke-width="1.5"/>
+  <text x="88" y="252" font-size="14" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#5b2a74">tailscale_ip</text>
+  <rect x="214" y="233" width="232" height="28" rx="5" fill="#eaf7f0" stroke="#17804a" stroke-width="2"/>
+  <text x="226" y="252" font-size="15" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#1f2328">192.0.2.20</text>
+  <text x="354" y="252" font-size="12" fill="#4b5563">from Oct 31</text>
+  <rect x="456" y="237" width="96" height="20" rx="10" fill="none" stroke="#8e44ad" stroke-width="1.2"/>
+  <text x="504" y="251" font-size="11" text-anchor="middle" fill="#5b2a74">one value · ip</text>
+
+  <rect x="76" y="278" width="124" height="28" rx="5" fill="#f5ecfa" fill-opacity="0.6" stroke="#8e44ad" stroke-opacity="0.5" stroke-width="1.5"/>
+  <text x="88" y="297" font-size="14" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#5b2a74" fill-opacity="0.6">tailscale_ip</text>
+  <rect x="214" y="278" width="232" height="28" rx="5" fill="#f4f6f5" stroke="#17804a" stroke-opacity="0.6" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="226" y="297" font-size="15" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#6b7280">192.0.2.10</text>
+  <line x1="224" y1="292" x2="344" y2="292" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="354" y="297" font-size="12" font-style="italic" fill="#6b7280">closed Oct 31</text>
+
+  <rect x="120" y="365" width="44" height="9" rx="2" fill="#7b8794"/>
+  <rect x="440" y="365" width="44" height="9" rx="2" fill="#7b8794"/>
+
+  <rect x="660" y="160" width="190" height="90" rx="8" fill="#ffffff" stroke="#2f6fed" stroke-width="2.5"/>
+  <text x="676" y="190" font-size="20" font-weight="700" fill="#1f2328">Caddy</text>
+  <rect x="746" y="172" width="64" height="22" rx="11" fill="none" stroke="#2f6fed" stroke-width="1.5"/>
+  <text x="778" y="188" font-size="12" text-anchor="middle" fill="#2f6fed">service</text>
+  <line x1="660" y1="202" x2="850" y2="202" stroke="#d64545" stroke-width="1.2"/>
+  <text x="676" y="228" font-size="11.5" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#3b3f45">bind_ip = 192.0.2.20</text>
+
+  <rect x="640" y="20" width="300" height="125" rx="12" fill="#eef0f4" stroke="#6b7280" stroke-width="3"/>
+  <text x="928" y="36" font-size="11" text-anchor="end" fill="#6b7280">your monitor</text>
+  <g transform="rotate(2 785 85)">
+    <rect x="690" y="44" width="190" height="84" rx="3" fill="#ffd6e8" stroke="#d6336c" stroke-width="2"/>
+    <rect x="765" y="38" width="40" height="12" fill="#ffffff" fill-opacity="0.7"/>
+    <text x="706" y="82" font-size="17" font-weight="700" fill="#1f2328">Never add</text>
+    <text x="706" y="106" font-size="17" font-weight="700" fill="#1f2328">code comments</text>
+  </g>
+
+  <path d="M640 400 H890 V526 L877.5 534 L865 526 L852.5 534 L840 526 L827.5 534 L815 526 L802.5 534 L790 526 L777.5 534 L765 526 L752.5 534 L740 526 L727.5 534 L715 526 L702.5 534 L690 526 L677.5 534 L665 526 L652.5 534 L640 526 Z" fill="#ffffff" stroke="#0b7173" stroke-width="2"/>
+  <text x="656" y="428" font-size="13" font-weight="700" letter-spacing="2" fill="#0b7173">SOURCE</text>
+  <text x="656" y="452" font-size="13" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#1f2328">profile_note</text>
+  <text x="656" y="473" font-size="12" fill="#4b5563">saved Oct 16</text>
+  <text x="656" y="504" font-size="11.5" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#3b3f45">…Tailscale IP 192.0.2.10</text>
+  <path d="M700 400 V292 H450" fill="none" stroke="#0b7173" stroke-width="2" stroke-dasharray="6 4"/>
+  <circle cx="450" cy="292" r="3.5" fill="#0b7173"/>
+
+  <circle cx="60" cy="70" r="13" fill="#2f6fed"/>
+  <text x="60" y="75" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">1</text>
+  <circle cx="76" cy="233" r="13" fill="#8e44ad"/>
+  <text x="76" y="238" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">2</text>
+  <circle cx="214" cy="233" r="13" fill="#17804a"/>
+  <text x="214" y="238" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">3</text>
+  <circle cx="560" cy="186" r="13" fill="#c75b00"/>
+  <text x="560" y="191" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">4</text>
+  <circle cx="82" cy="382" r="13" fill="#8a6d00"/>
+  <text x="82" y="387" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">5</text>
+  <circle cx="692" cy="44" r="13" fill="#d6336c"/>
+  <text x="692" y="49" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">6</text>
+  <circle cx="640" cy="400" r="13" fill="#0b7173"/>
+  <text x="640" y="405" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">7</text>
+
+  <line x1="60" y1="578" x2="920" y2="578" stroke="#d5d9e0"/>
+
+  <circle cx="72" cy="612" r="13" fill="#2f6fed"/>
+  <text x="72" y="617" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">1</text>
+  <text x="98" y="610" font-size="15" font-weight="700" fill="#2f6fed">Entity</text>
+  <text x="98" y="630" font-size="13" fill="#3b3f45">An index card for one thing, like atlas.</text>
+
+  <circle cx="72" cy="656" r="13" fill="#8e44ad"/>
+  <text x="72" y="661" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">2</text>
+  <text x="98" y="654" font-size="15" font-weight="700" fill="#8e44ad">Attribute</text>
+  <text x="98" y="674" font-size="13" fill="#3b3f45">A labelled field on the card, like tailscale_ip. The field knows</text>
+  <text x="98" y="692" font-size="13" fill="#3b3f45">if it holds one value or many, and what type.</text>
+
+  <circle cx="72" cy="726" r="13" fill="#17804a"/>
+  <text x="72" y="731" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">3</text>
+  <text x="98" y="724" font-size="15" font-weight="700" fill="#17804a">Fact</text>
+  <text x="98" y="744" font-size="13" fill="#3b3f45">A dated line in one field: tailscale_ip = 192.0.2.20, from Oct 31.</text>
+  <text x="98" y="762" font-size="13" fill="#3b3f45">A newer value closes the old line, shown struck through.</text>
+
+  <circle cx="72" cy="796" r="13" fill="#c75b00"/>
+  <text x="72" y="801" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">4</text>
+  <text x="98" y="794" font-size="15" font-weight="700" fill="#c75b00">Relation</text>
+  <text x="98" y="814" font-size="13" fill="#3b3f45">A line whose value is another card (runs: Caddy).</text>
+  <text x="98" y="832" font-size="13" fill="#3b3f45">Draw those lines and you get the graph.</text>
+
+  <circle cx="512" cy="612" r="13" fill="#8a6d00"/>
+  <text x="512" y="617" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">5</text>
+  <text x="538" y="610" font-size="15" font-weight="700" fill="#8a6d00">Note</text>
+  <text x="538" y="630" font-size="13" fill="#3b3f45">A page stapled to the card: a how-to or a decision</text>
+  <text x="538" y="648" font-size="13" fill="#3b3f45">that does not fit on one line.</text>
+
+  <circle cx="512" cy="682" r="13" fill="#d6336c"/>
+  <text x="512" y="687" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">6</text>
+  <text x="538" y="680" font-size="15" font-weight="700" fill="#d6336c">Instruction</text>
+  <text x="538" y="700" font-size="13" fill="#3b3f45">A sticky note on your monitor: a rule for how the</text>
+  <text x="538" y="718" font-size="13" fill="#3b3f45">assistant should behave. It belongs to no card.</text>
+
+  <circle cx="512" cy="752" r="13" fill="#0b7173"/>
+  <text x="512" y="757" font-size="13" font-weight="700" text-anchor="middle" fill="#ffffff">7</text>
+  <text x="538" y="750" font-size="15" font-weight="700" fill="#0b7173">Source</text>
+  <text x="538" y="770" font-size="13" fill="#3b3f45">The receipt you keep: the raw text a line or page came from.</text>
+  <text x="538" y="788" font-size="13" fill="#3b3f45">Here, the saved memory that stated the old IP.</text>
+</svg>

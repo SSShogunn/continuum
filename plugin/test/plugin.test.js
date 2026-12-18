@@ -17,6 +17,7 @@ let url;
 let status;
 let replyDelay;
 let replies = 0;
+let extraReply = {};
 const requests = [];
 let releaseTag;
 let releaseStatus;
@@ -37,7 +38,7 @@ before(async () => {
       res.statusCode = status;
       setTimeout(() => {
         replies += 1;
-        res.end(JSON.stringify(req.url === "/hook/context" ? { context: "CTX" } : { queued: true }));
+        res.end(JSON.stringify(req.url === "/hook/context" ? { context: "CTX", ...extraReply } : { queued: true }));
       }, replyDelay);
     });
   });
@@ -51,14 +52,10 @@ beforeEach(() => {
   status = 200;
   replyDelay = 0;
   replies = 0;
+  extraReply = {};
   releaseStatus = 200;
   releaseTag = `v${VERSION}`;
 });
-
-async function until(done) {
-  for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 25));
-  assert.ok(done(), "background capture did not finish");
-}
 
 function home() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "continuum-plugin-"));
@@ -125,6 +122,23 @@ test("a prompt is sent with the plugin token, and its context is returned", asyn
   assert.strictEqual(JSON.parse(out).hookSpecificOutput.additionalContext, "CTX");
 });
 
+test("what was already shown is sent back until the session starts again", async () => {
+  const h = home();
+  const start = { hook_event_name: "SessionStart", session_id: "s1", source: "startup", cwd: "/x" };
+  extraReply = { shown: ["f1"], digest: "d1" };
+  await run("context_inject.js", h, start);
+  extraReply = { shown: ["f2"], digest: "d1" };
+  await run("context_inject.js", h, prompt);
+  await run("context_inject.js", h, prompt);
+  const sent = requests.map((r) => [r.body.exclude, r.body.digest]);
+  assert.deepStrictEqual(sent.slice(1), [[["f1"], "d1"], [["f1", "f2"], "d1"]]);
+
+  extraReply = { shown: [], digest: "d2" };
+  await run("context_inject.js", h, { ...start, source: "compact" });
+  await run("context_inject.js", h, prompt);
+  assert.deepStrictEqual([requests[4].body.exclude, requests[4].body.digest], [undefined, "d2"]);
+});
+
 test("recent turns accompany the prompt", async () => {
   const h = home();
   const file = transcript(h, [say("user", "use postgres"), say("assistant", [{ type: "text", text: "done" }])]);
@@ -136,9 +150,6 @@ test("nothing is sent without a token or when disabled", async () => {
   const h = home();
   await run("context_inject.js", h, prompt, { CLAUDE_PLUGIN_OPTION_API_TOKEN: "" });
   fs.mkdirSync(path.join(h, ".continuum"));
-  fs.writeFileSync(path.join(h, ".continuum", "capture-disabled"), "");
-  const file = transcript(h, [say("user", "x".repeat(800))]);
-  await run("session_capture.js", h, { hook_event_name: "PreCompact", session_id: "s1", transcript_path: file });
   fs.writeFileSync(path.join(h, ".continuum", "hook-disabled"), "");
   await run("context_inject.js", h, prompt);
   assert.strictEqual(requests.length, 0);
@@ -216,59 +227,7 @@ test("a newer release is reported even when the server is unreachable", async ()
 test("an unreachable server or bad input exits quietly", async () => {
   const h = home();
   assert.deepStrictEqual(await run("context_inject.js", h, prompt, { CONTINUUM_MCP_URL: "http://127.0.0.1:1" }), { code: 0, out: "" });
-  assert.deepStrictEqual(await run("session_capture.js", h, "not json"), { code: 0, out: "" });
-});
-
-test("capture is incremental across PreCompact and cleans up at SessionEnd", async () => {
-  const h = home();
-  const long = "x".repeat(500);
-  const file = transcript(h, [
-    say("user", `we decided to use postgres ${long}`),
-    say("user", "injected", { isMeta: true }),
-    say("user", "<command-name>/model</command-name>"),
-    say("assistant", `ok ${long}`),
-  ]);
-  const input = { hook_event_name: "PreCompact", session_id: "s2", transcript_path: file, cwd: "/x" };
-  const state = path.join(h, "data", "capture-state", "s2.json");
-
-  await run("session_capture.js", h, input);
-  assert.strictEqual(requests.length, 1);
-  assert.match(requests[0].body.transcript, /decided to use postgres/);
-  assert.doesNotMatch(requests[0].body.transcript, /injected|command-name/);
-  assert.ok(fs.existsSync(state));
-
-  await run("session_capture.js", h, input);
-  assert.strictEqual(requests.length, 1);
-
-  fs.appendFileSync(file, JSON.stringify(say("user", `also redis for queues ${long}`)) + "\n");
-  await run("session_capture.js", h, { ...input, hook_event_name: "SessionEnd" });
-  await until(() => !fs.existsSync(state));
-  assert.strictEqual(requests.length, 2);
-  assert.match(requests[1].body.transcript, /redis for queues/);
-  assert.doesNotMatch(requests[1].body.transcript, /postgres/);
-});
-
-test("session end returns before the server answers, and the upload still completes", async () => {
-  replyDelay = 2000;
-  const h = home();
-  const file = transcript(h, [say("user", "x".repeat(800))]);
-  const result = await run("session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s6", transcript_path: file });
-  assert.deepStrictEqual(result, { code: 0, out: "" });
-  assert.strictEqual(replies, 0);
-  await until(() => replies === 1);
-  assert.strictEqual(requests[0].body.session_id, "s6");
-});
-
-test("a failed capture is retried from the same place", async () => {
-  status = 500;
-  const h = home();
-  const file = transcript(h, [say("user", "x".repeat(800))]);
-  const input = { hook_event_name: "PreCompact", session_id: "s3", transcript_path: file };
-  await run("session_capture.js", h, input);
-  status = 200;
-  await run("session_capture.js", h, input);
-  assert.strictEqual(requests.length, 2);
-  assert.strictEqual(requests[1].body.transcript, requests[0].body.transcript);
+  assert.deepStrictEqual(await run("context_inject.js", h, "not json"), { code: 0, out: "" });
 });
 
 test("secrets never leave the machine", async () => {
@@ -276,8 +235,7 @@ test("secrets never leave the machine", async () => {
   const secret = "sk-" + "a1B2".repeat(8);
   const file = transcript(h, [say("user", `the key is ${secret} ${"x".repeat(800)}`)]);
   await run("context_inject.js", h, { ...prompt, prompt: `check ${secret}`, transcript_path: file });
-  await run("session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s4", transcript_path: file });
-  await until(() => requests.length === 2);
+  assert.strictEqual(requests.length, 1);
   assert.doesNotMatch(JSON.stringify(requests.map((r) => r.body)), new RegExp(secret));
 });
 
@@ -347,19 +305,9 @@ test("outside any repo nothing is sent, and CONTINUUM_PROJECT overrides detectio
   assert.deepStrictEqual(await sentFrom(h, repo, { CONTINUUM_PROJECT: "-" }), { project: "" });
 });
 
-test("session capture sends the same project fields", async () => {
-  const h = home();
-  const repo = gitRepo(h, "shop", "git@github.com:me/shop.git");
-  const file = transcript(h, [say("user", "we decided to use postgres " + "x".repeat(600))]);
-  await run("session_capture.js", h, { hook_event_name: "SessionEnd", session_id: "s5", transcript_path: file, cwd: repo });
-  await until(() => requests.length === 1);
-  assert.strictEqual(requests[0].body.repo_root, repo);
-  assert.strictEqual(requests[0].body.git_remote, "git@github.com:me/shop.git");
-});
-
 test("every hook command points at a script in the plugin", () => {
   const { hooks } = require("../hooks/hooks.json");
-  assert.deepStrictEqual(Object.keys(hooks).sort(), ["PreCompact", "SessionEnd", "SessionStart", "UserPromptSubmit"]);
+  assert.deepStrictEqual(Object.keys(hooks).sort(), ["SessionStart", "UserPromptSubmit"]);
   for (const group of Object.values(hooks).flat()) {
     for (const hook of group.hooks) {
       const script = hook.command.match(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)/)[1];

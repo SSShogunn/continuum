@@ -11,36 +11,25 @@ import { Page } from "@/components/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FileOutput } from "lucide-react";
 
-interface MemoryEntry {
+interface Entity {
+  id: number;
   name: string;
-  category: string;
-  description: string;
-  content: string;
-  updated_at: string;
+  kind: string;
+  summary: string;
 }
 
-interface GraphNode {
-  id: string;
-  name: string;
-  type: string;
-}
-
-type Mode = "all" | "search" | "select" | "entity";
+type Mode = "all" | "search" | "select";
 
 export default function ExportPage() {
   const api = useApiClient();
   const { project } = useProject();
   const [mode, setMode] = useState<Mode>("all");
 
-  const [entries, setEntries] = useState<MemoryEntry[]>([]);
-  const [entriesLoaded, setEntriesLoaded] = useState(false);
+  const [entities, setEntities] = useState<Entity[]>([]);
+  const [entitiesLoaded, setEntitiesLoaded] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  const [nodes, setNodes] = useState<GraphNode[]>([]);
-  const [nodesLoaded, setNodesLoaded] = useState(false);
-
   const [query, setQuery] = useState("");
-  const [entity, setEntity] = useState("");
 
   const [output, setOutput] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -49,30 +38,21 @@ export default function ExportPage() {
   const [loadedProject, setLoadedProject] = useState(project);
   if (project !== loadedProject) {
     setLoadedProject(project);
-    setEntriesLoaded(false);
-    setNodesLoaded(false);
+    setEntitiesLoaded(false);
     setSelected(new Set());
     setOutput(null);
   }
 
   useEffect(() => {
-    if (mode === "select" && !entriesLoaded) {
+    if (mode === "select" && !entitiesLoaded) {
       api
-        .get<{ entries: MemoryEntry[] }>(`/api/memory?project=${encodeURIComponent(project)}`)
+        .get<{ entities: Entity[] }>(`/api/memory?project=${encodeURIComponent(project)}`)
         .then((data) => {
-          setEntries(data.entries ?? []);
-          setEntriesLoaded(true);
+          setEntities(data.entities);
+          setEntitiesLoaded(true);
         });
     }
-    if (mode === "entity" && !nodesLoaded) {
-      api
-        .get<{ nodes: GraphNode[] }>(`/api/memory/graph?project=${encodeURIComponent(project)}`)
-        .then((data) => {
-          setNodes(data.nodes ?? []);
-          setNodesLoaded(true);
-        });
-    }
-  }, [mode, project, entriesLoaded, nodesLoaded, api]);
+  }, [mode, project, entitiesLoaded, api]);
 
   function toggleSelected(name: string) {
     setSelected((prev) => {
@@ -90,7 +70,6 @@ export default function ExportPage() {
       const body: Record<string, unknown> = { project, mode };
       if (mode === "search") body.query = query;
       if (mode === "select") body.names = Array.from(selected);
-      if (mode === "entity") body.entity = entity;
 
       const data = await api.post<{ prompt: string }>("/api/memory/prompt", body);
       setOutput(data.prompt);
@@ -111,8 +90,7 @@ export default function ExportPage() {
   const canGenerate =
     mode === "all" ||
     (mode === "search" && query.trim().length > 0) ||
-    (mode === "select" && selected.size > 0) ||
-    (mode === "entity" && entity.trim().length > 0);
+    (mode === "select" && selected.size > 0);
 
   return (
     <Page
@@ -123,7 +101,7 @@ export default function ExportPage() {
     >
       <div className="space-y-8">
       <p className="max-w-prose text-sm text-muted-foreground">
-        Assemble your memories and knowledge graph into a plain-text prompt you can paste into
+        Assemble what Continuum knows into a plain-text prompt you can paste into
         any AI tool, without connecting Continuum via MCP.
       </p>
 
@@ -132,12 +110,11 @@ export default function ExportPage() {
           <TabsTrigger value="all">Full dump</TabsTrigger>
           <TabsTrigger value="search">Topic search</TabsTrigger>
           <TabsTrigger value="select">Manual selection</TabsTrigger>
-          <TabsTrigger value="entity">Entity lookup</TabsTrigger>
         </TabsList>
 
         <TabsContent value="all">
           <p className="text-sm text-muted-foreground mt-3">
-            Include every memory entry in {projectLabel(project)}.
+            Include every instruction, fact and note in {projectLabel(project)}.
           </p>
         </TabsContent>
 
@@ -152,7 +129,7 @@ export default function ExportPage() {
 
         <TabsContent value="select">
           <div className="mt-3 space-y-2 max-h-80 overflow-y-auto">
-            {!entriesLoaded ? (
+            {!entitiesLoaded ? (
               <div className="space-y-2">
                 {Array.from({ length: 5 }).map((_, i) => (
                   <div key={i} className="flex items-start gap-2 rounded-md border px-3 py-2">
@@ -164,46 +141,31 @@ export default function ExportPage() {
                   </div>
                 ))}
               </div>
-            ) : entries.length === 0 ? (
-              <p className="text-muted-foreground text-sm">No memory entries in {projectLabel(project)}.</p>
+            ) : entities.length === 0 ? (
+              <p className="text-muted-foreground text-sm">Nothing filed in {projectLabel(project)} yet.</p>
             ) : (
-              entries.map((e) => (
+              entities.map((entity) => (
                 <label
-                  key={e.name}
+                  key={entity.id}
                   className="flex items-start gap-2 px-3 py-2 rounded-md border cursor-pointer hover:bg-secondary/50"
                 >
                   <input
                     type="checkbox"
                     className="mt-1"
-                    checked={selected.has(e.name)}
-                    onChange={() => toggleSelected(e.name)}
+                    checked={selected.has(entity.name)}
+                    onChange={() => toggleSelected(entity.name)}
                   />
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-medium text-sm">{e.name}</span>
-                      <Badge variant="secondary">{e.category}</Badge>
+                      <span className="font-medium text-sm">{entity.name}</span>
+                      <Badge variant="secondary">{entity.kind}</Badge>
                     </div>
-                    <p className="text-muted-foreground text-xs mt-0.5">{e.description}</p>
+                    <p className="text-muted-foreground text-xs mt-0.5">{entity.summary}</p>
                   </div>
                 </label>
               ))
             )}
           </div>
-        </TabsContent>
-
-        <TabsContent value="entity">
-          <Input
-            className="mt-3"
-            list="entity-options"
-            placeholder="e.g. atlas"
-            value={entity}
-            onChange={(e) => setEntity(e.target.value)}
-          />
-          <datalist id="entity-options">
-            {nodes.map((n) => (
-              <option key={n.id} value={n.name} />
-            ))}
-          </datalist>
         </TabsContent>
       </Tabs>
 

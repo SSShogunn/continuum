@@ -6,7 +6,7 @@ export const GLOBAL = "";
 
 export interface ProjectSummary {
   project: string;
-  memories: number;
+  entities: number;
   remotes?: string[];
   paths?: string[];
 }

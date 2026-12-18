@@ -11,7 +11,7 @@ import { ALL_PROJECTS, GLOBAL, projectLabel, useProject } from "@/lib/project-co
 export function ProjectSwitcher() {
   const { project, projects, globalCount, setProject } = useProject();
   const options = [ALL_PROJECTS, GLOBAL, ...projects.map((p) => p.project)];
-  const counts = new Map<string, number>([[GLOBAL, globalCount], ...projects.map((p) => [p.project, p.memories] as [string, number])]);
+  const counts = new Map<string, number>([[GLOBAL, globalCount], ...projects.map((p) => [p.project, p.entities] as [string, number])]);
 
   return (
     <DropdownMenu>
