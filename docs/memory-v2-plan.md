@@ -1,6 +1,6 @@
 # Continuum memory v2 — plan
 
-Branch: `refactor/memory-v2`. Status: plan, nothing built yet.
+Branch: `refactor/memory-v2`. Status: built except the cutover (see section 15). For a guided tour of the code, read `memory-v2-walkthrough.md`.
 
 ## 1. One-paragraph summary
 
