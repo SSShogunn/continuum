@@ -5,7 +5,7 @@ from typing import NamedTuple
 from ..memory import embeddings
 from . import resolve, store, validate
 from .extract import MAX_OFFERED_FACTS, extract, find_ended
-from .registry import normalize_name, normalize_value
+from .registry import normalize_name
 
 MIN_NOTE_SOURCE = 80
 
@@ -66,7 +66,7 @@ async def ingest(
         ended = validate.ended_facts(await find_ended(conn, owner, text, offered, call=call), text, offered)
 
     kept_nothing = not (checked.facts or checked.notes or checked.instructions or ended)
-    fallback = kept_nothing and kind != "capture" and len(text) >= MIN_NOTE_SOURCE
+    fallback = kept_nothing and len(text) >= MIN_NOTE_SOURCE
     used = {normalize_name(item.fact.entity) for item in checked.facts}
     used |= {
         normalize_name(item.fact.value) for item in checked.facts if item.attribute.value_type == "entity"

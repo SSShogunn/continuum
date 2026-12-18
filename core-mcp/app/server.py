@@ -205,7 +205,7 @@ async def _hook_nudge(clerk_id: str) -> str:
     if not seen:
         return (
             "\n\n[Continuum: no auto-context hook detected for this account. Tell the user the "
-            "Continuum plugin for Claude Code adds automatic memory injection and session capture "
+            "Continuum plugin for Claude Code adds automatic memory injection "
             "— setup is on the dashboard's Connections page.]"
         )
     return ""
@@ -411,42 +411,6 @@ async def _hook_context_v2(owner: str, project: str, body: dict) -> Response:
         owner=owner,
     )
     return JSONResponse({**result, "project": project})
-
-
-@mcp.custom_route("/hook/session", methods=["POST"])
-async def hook_session(request: Request) -> Response:
-    """End-of-session capture. Takes a finished transcript and saves extracted
-    memory entries directly, so writing to memory no longer depends on the model
-    choosing to call `memory_save` mid-conversation. Returns immediately and does
-    the extraction on the worker — a session-end hook must never block the client."""
-    if _jwt_verifier is None:
-        return Response("Not configured", status_code=503)
-    authz = request.headers.get("authorization", "")
-    if not authz.lower().startswith("bearer "):
-        return JSONResponse({"error": "Missing bearer token"}, status_code=401)
-    access_token = await _jwt_verifier.verify_token(authz[7:].strip())
-    if access_token is None:
-        return JSONResponse({"error": "Invalid or expired token"}, status_code=401)
-    await _record_hook_ping(access_token.client_id)
-    if not await memory.get_hook_context_enabled(access_token.client_id):
-        return JSONResponse({"queued": False})
-
-    body = await _json_body(request)
-    if body is None:
-        return Response("Invalid JSON body", status_code=400)
-    transcript = (body.get("transcript") or "").strip()
-    if not transcript:
-        return JSONResponse({"queued": False})
-    owner = access_token.client_id
-    project = await _hook_project(owner, body)
-    if v2.enabled():
-        async with pg.pool().acquire() as conn:
-            await v2_jobs.enqueue_capture(conn, owner, transcript, project)
-        return JSONResponse({"queued": True, "project": project})
-    await redis_infra.pool().enqueue_job(
-        "capture_session_job", owner, body.get("session_id") or "", transcript, project
-    )
-    return JSONResponse({"queued": True, "project": project})
 
 
 @_v1_only(mcp.custom_route("/internal/memory/save", methods=["POST"]))

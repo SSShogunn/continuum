@@ -6,7 +6,7 @@ import pytest
 
 from app.infra import pg
 from app.v2 import jobs, store
-from app.v2.extract import BudgetExceeded, EntityOut, Extraction, FactOut
+from app.v2.extract import BudgetExceeded, EntityOut, FactOut
 
 DB_URL = os.environ.get("CONTINUUM_TEST_DATABASE_URL")
 needs_db = pytest.mark.skipif(not DB_URL, reason="CONTINUUM_TEST_DATABASE_URL not set")
@@ -76,7 +76,7 @@ def test_a_queued_save_is_written_and_marked_done(run):
 @needs_db
 def test_secrets_are_removed_before_a_job_is_stored(run):
     async def work(conn, owner):
-        await jobs.enqueue_capture(conn, owner, "user: my password is Sup3r-S3cret-Pass")
+        await jobs.enqueue_text(conn, owner, "user: my password is Sup3r-S3cret-Pass", source_kind="save")
         return await state(conn, owner)
 
     assert "S3cret" not in run(work)[0]["text"]

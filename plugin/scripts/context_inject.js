@@ -30,7 +30,7 @@ const MAX_SHOWN = 500;
 const injected = sessionState("shown");
 
 const REJECTED_MESSAGE =
-  "Continuum: your token was rejected, so memory context and session capture are paused. " +
+  "Continuum: your token was rejected, so memory context is paused. " +
   "Create a new token on the dashboard's Connections page, then update it under continuum in /plugin.";
 
 function recentTurns(transcriptPath) {

@@ -107,7 +107,6 @@ rules last sent and the memories/facts already surfaced:
 | `.mcp.json` | the memory server, authenticated with that token |
 | `hooks/hooks.json` | which events run which script |
 | `scripts/context_inject.js` | `SessionStart` + `UserPromptSubmit`: calls `/hook/context`, reports newer releases |
-| `scripts/session_capture.js` | `PreCompact` + `SessionEnd`: calls `/hook/session` |
 | `scripts/lib.js` | secret removal, project detection, server calls |
 
 Claude Code stores the token as a sensitive plugin option and passes it to the hooks as
@@ -140,40 +139,19 @@ recorded as seen, so a repo cloned on Linux and on Windows resolves to the same 
 any repo nothing is sent and only global memory is used. `CONTINUUM_PROJECT=<slug>` in the
 environment overrides detection (`-` forces global).
 
-## Session capture
+## Saving
 
-Memory used to only get *written* when a model chose to call `memory_save` mid-conversation — the
-same "only if it remembers" problem as retrieval. The capture hook posts transcript text to
-`POST /hook/session`, which enqueues a background job that extracts durable facts (decisions,
-preferences, standing rules, project state) and saves them directly.
+Memory is written when the assistant calls `memory_save`, when you add or import text on the
+dashboard, or by the replay command. The server's instructions tell every connected client to
+search before answering, to save durable things as plain sentences, and to save a decision together
+with its reason. The plugin does not upload conversations.
 
-- **Incremental.** It runs at `PreCompact` and `SessionEnd`, sending only the turns added since the
-  session's last successful capture (offset in the plugin's data folder, `capture-state/`). Long sessions are
-  captured piece by piece instead of only their last 40k chars. Injected text (`isMeta`,
-  `<command-…>`/`<system-reminder>` wrappers) is skipped so the extractor isn't fed its own memories.
-- **Background upload at session end.** Claude Code gives `SessionEnd` hooks from a plugin only
-  1.5 seconds by default, so the hook hands the upload to a detached process and exits at once.
-  `PreCompact` uploads before the hook exits.
-- **Scoped per fact.** The extractor marks each candidate `global` (true in every project) or
-  `project` (about this repo) and gives it a category. With no project detected, project facts
-  are dropped rather than filed as global. Capture never creates an always-on rule: a new rule is
-  saved at the relevance tier for you to promote, and an existing entry keeps its tier.
-- **Merges instead of overwriting.** The extractor sees the existing entries most related to the
-  transcript *with their content* (global and the current project), and is asked for complete
-  updated content when it reuses a name. A rewrite is accepted only if the model saw the entry and
-  the result is at least `CONTINUUM_CAPTURE_MIN_REWRITE_RATIO` of the old size; otherwise only
-  new lines are appended. Names are unique per account; an existing entry is updated where it
-  lives, and a name already taken by another project gets a project suffix instead.
-- **Near-duplicates.** A new entry within `CONTINUUM_CAPTURE_DEDUP_SIMILARITY` cosine of an existing
-  one is merged into it (new lines appended) instead of competing with it on every search.
 - **Unchanged saves are free.** `memory_save` with identical content skips re-embedding and the
   LLM graph extraction.
-
-Disable capture with `~/.continuum/capture-disabled` — context injection keeps running.
 
 ## Tests
 
 ```bash
-cd core-mcp && PYTHONPATH=. uv run pytest tests   # hook context assembly, capture merge rules, storage
+cd core-mcp && PYTHONPATH=. uv run pytest tests   # hook context assembly, storage
 node --test plugin/test/plugin.test.js    # plugin hooks against a fake server
 ```

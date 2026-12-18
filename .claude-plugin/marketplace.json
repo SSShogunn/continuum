@@ -6,7 +6,7 @@
     {
       "name": "continuum",
       "source": "./plugin",
-      "description": "Persistent memory for Claude Code: memory tools, context on every prompt and session capture"
+      "description": "Persistent memory for Claude Code: memory tools and relevant context on every prompt"
     }
   ]
 }

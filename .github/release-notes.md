@@ -1,4 +1,4 @@
-Persistent memory for Claude Code: memory tools, context on every prompt and session capture.
+Persistent memory for Claude Code: memory tools and relevant context on every prompt.
 
 ## Install
 

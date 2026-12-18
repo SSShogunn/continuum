@@ -46,13 +46,6 @@ async def enqueue_text(
     return await store.enqueue_job(conn, owner, job_kind, payload)
 
 
-async def enqueue_capture(conn, owner: str, transcript: str, project: str = "") -> list[int]:
-    return [
-        await enqueue_text(conn, owner, part, source_kind="capture", project=project)
-        for part in chunks(validate.redact(transcript))
-    ]
-
-
 def _next_day() -> datetime:
     tomorrow = datetime.now(timezone.utc).date() + timedelta(days=1)
     return datetime.combine(tomorrow, time(0, 5), timezone.utc)

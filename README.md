@@ -20,8 +20,8 @@ instead of starting from zero every time.
   Facts a newer memory contradicts are marked no-longer-true instead of deleted.
 - **Auto-injected context** — the Claude Code plugin adds relevant memory to every prompt,
   without the model having to call a tool.
-- **Session capture** — the plugin also saves durable facts from your sessions and merges them
-  into existing entries instead of duplicating.
+- **Decisions with reasons** — the assistant is told to save what you decide together with why,
+  so you can see later what changed and when.
 - **OAuth 2.0** — PKCE with dynamic client registration; works with Claude.ai out of the box.
 
 How the memory pipeline and plugin work: [docs/architecture.md](docs/architecture.md).
@@ -49,7 +49,7 @@ How the memory pipeline and plugin work: [docs/architecture.md](docs/architectur
      ```
    - **Claude.ai:** Settings → Connectors → Add custom connector → `https://continuum-mcp.sshogunn.org/mcp`
 
-The plugin brings the memory tools, context on every prompt and session capture. Tokens expire
+The plugin brings the memory tools and relevant context on every prompt. Tokens expire
 after one year; passwords and keys matching common patterns are removed before anything is sent.
 The plugin tells you at session start when a newer version is out; update steps and version pinning
 are on the [releases page](https://github.com/SSShogunn/continuum/releases).

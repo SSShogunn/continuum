@@ -44,8 +44,8 @@ async def save(
         if current and current["archived_at"] is None and (
             current["category"], current["recall"], current["description"], current["content"], current["project"]
         ) == (category, tier, description, content, project):
-            # Identical re-save (imports, a model re-sending what it read,
-            # session capture restating an entry): nothing to re-embed and no
+            # Identical re-save (imports, a model re-sending what it read):
+            # nothing to re-embed and no
             # reason to pay for another LLM graph extraction.
             return {
                 "name": name,

@@ -150,11 +150,10 @@ def test_notes_and_instructions_are_stored(writer):
 
 
 @needs_db
-@pytest.mark.parametrize("kind,notes", [("save", 1), ("capture", 0)])
-def test_only_deliberate_saves_are_kept_when_nothing_is_extracted(writer, kind, notes):
+def test_the_text_is_kept_as_a_note_when_nothing_is_extracted(writer):
     text = "A long remark about atlas that holds knowledge but yields no single fact at all, kept whole."
-    writer.ingest(text, Extraction(entities=[ATLAS]), kind=kind)
-    assert writer.rows("SELECT count(*) FROM note WHERE owner = $1") == [(notes,)]
+    writer.ingest(text, Extraction(entities=[ATLAS]))
+    assert writer.rows("SELECT count(*) FROM note WHERE owner = $1") == [(1,)]
 
 
 @needs_db

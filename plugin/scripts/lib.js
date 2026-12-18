@@ -42,9 +42,6 @@ function sessionState(folder) {
         fs.writeFileSync(file(sessionId), JSON.stringify(value), "utf-8");
       } catch {}
     },
-    remove(sessionId) {
-      fs.rmSync(file(sessionId), { force: true });
-    },
     prune() {
       try {
         for (const name of fs.readdirSync(dir)) {
