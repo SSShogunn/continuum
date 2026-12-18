@@ -2,7 +2,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import NamedTuple
 
-from ..memory import embeddings
+from . import embeddings
 from . import resolve, store, validate
 from .extract import MAX_OFFERED_FACTS, extract, find_ended
 from .registry import normalize_name

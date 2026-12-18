@@ -362,6 +362,19 @@ async def record_hook_ping(conn, owner: str) -> None:
     )
 
 
+async def hook_context_enabled(conn, owner: str) -> bool:
+    value = await conn.fetchval("SELECT hook_context_enabled FROM account_settings WHERE clerk_id = $1", owner)
+    return True if value is None else value
+
+
+async def set_hook_context_enabled(conn, owner: str, enabled: bool) -> None:
+    await conn.execute(
+        "INSERT INTO account_settings (clerk_id, hook_context_enabled, updated_at) VALUES ($1, $2, now()) "
+        "ON CONFLICT (clerk_id) DO UPDATE SET hook_context_enabled = $2, updated_at = now()",
+        owner, enabled,
+    )
+
+
 async def hook_seen(conn, owner: str, within_seconds: int) -> bool:
     return bool(await conn.fetchval(
         "SELECT 1 FROM account_settings WHERE clerk_id = $1 "
@@ -485,6 +498,9 @@ async def lint(conn, owner: str) -> dict:
 
 async def delete_owner(conn, owner: str) -> None:
     async with conn.transaction():
-        tables = ("fact", "note", "entity", "attribute", "source", "instruction", "job", "extraction_cache")
+        tables = (
+            "entity_edge", "entity_node", "memory", "fact", "note", "entity", "attribute", "source",
+            "instruction", "job", "extraction_cache", "project",
+        )
         for table in tables:
             await conn.execute(f"DELETE FROM {table} WHERE owner = $1", owner)

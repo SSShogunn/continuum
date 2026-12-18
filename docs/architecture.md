@@ -3,34 +3,41 @@
 Internals of the memory pipeline and the Claude Code plugin. See the [README](../README.md) for
 setup and usage.
 
-## Memory pipeline
+## Memory
 
-Saving a memory does more than store a blob:
+Memory is **facts about things, each with the time it was true**, plus notes and standing
+instructions. An LLM only proposes; plain code checks and writes.
 
-1. `memory_save` stores the raw entry (name/type/recall/description/content) with its own
-   embedding, immediately searchable via `memory_search`. Re-saving identical content is a no-op:
-   no re-embedding, no graph job.
-2. A `build_graph_job` is queued to the `worker` (arq on Redis). An LLM call (any OpenAI-compatible
-   endpoint via the `openai` SDK, schema-validated with `instructor` + Pydantic) extracts
-   **entities** (name, type from a fixed taxonomy, one-line summary) and **relationships**
-   between them. Each relationship carries a one-sentence `fact`, its own embedding, and
-   optional `valid_at` / `invalid_at` times.
-3. **Entity resolution** (`memory/resolve.py`): each extracted entity is matched against existing
-   nodes by embedding (cosine gate, then an LLM judgement on the candidates), so "Postgres" and
-   "PostgreSQL" become one node rather than two.
-4. **Edge resolution** (`memory/edges.py`): the memory's own previous edges are replaced. Each new
-   edge is compared with existing live edges between the same entities (or semantically close
-   ones). An LLM marks it as a duplicate (skipped) or as contradicting older edges, which get
-   `invalid_at` / `expired_at` set instead of being deleted — a lightweight temporal history.
-5. Facts are returned by `memory_search` alongside matching memories (hybrid semantic +
-   full-text, only live edges). They are more precise than whole-blob search, since a query only
-   has to match one claim.
-6. Deleting a memory cascades to the edges it produced (FK on `entity_edge.episode_name`).
+| Kind | Meaning |
+| --- | --- |
+| Entity | A thing that can have several facts: a machine, service, project, person. Never an IP, port, date or sentence. |
+| Fact | One value of one attribute of one entity, one sentence, the quote it came from, `valid_from` / `valid_to`. |
+| Note | A decision with its reasons, or a how-to, attached to an entity. |
+| Instruction | A standing rule for the assistant. |
 
-Embeddings are computed locally in `core-mcp` with `fastembed` (`BAAI/bge-small-en-v1.5`, 384
-dimensions, override with `CONTINUUM_EMBEDDING_MODEL`). Vector search runs natively in Postgres via
-`pgvector`'s `<=>` operator and HNSW indexes; lexical search uses Postgres full-text indexes, and
-the two are fused with reciprocal rank fusion.
+**Saving.** `memory_save`, a dashboard import or the replay command queue a job in a Postgres table
+(`FOR UPDATE SKIP LOCKED`; the server runs the loop, so there is no separate worker). A job:
+
+1. removes secrets by pattern;
+2. asks the model for entities, facts, notes and instructions (`openai` SDK with `instructor`,
+   cached by prompt, bounded by a daily token budget);
+3. checks every proposal in code: the quote and the value must appear in the source text, names must
+   look like names, values must match the attribute type, machine facts cannot belong to software;
+4. asks the model, in a second call, which current facts the text says are no longer true;
+5. writes in one transaction: a newer value closes the older one (single-valued attributes) or sits
+   beside it (multi-valued), repeated values only refresh `last_confirmed_at`, and ended facts get
+   a `valid_to`.
+
+If nothing at all was kept and the text is 80 characters or more, it is stored as a note on the
+first entity found, or on the project's own entity when there is none.
+
+**Reading.** Retrieval starts from the entities a query names (exact name or alias, then fuzzy
+name, then the nearest entity cards by embedding) and returns their current facts and notes.
+The server's built-in instructions tell connected assistants to search before answering and to save
+a decision together with its reason.
+
+Embeddings are computed locally with `fastembed` (`BAAI/bge-small-en-v1.5`, 384 dimensions) and
+searched with `pgvector`.
 
 ## Auth & revocation
 
@@ -47,54 +54,17 @@ token from the dashboard's Connections page takes effect within that window.
 
 ## Auto-injected context
 
-Retrieval above is model-invoked — the client has to decide to call `memory_search`. `POST
-/hook/context` is a second path: client-side automation (e.g. a Claude Code `UserPromptSubmit`
-hook) can get relevant memory injected into *every* message without that decision. It embeds the
-query once, gates on a top-1 cosine check so irrelevant messages inject nothing, and returns a
-blob meant to be dropped straight into the host's context.
+Retrieval through `memory_search` needs the model to decide to call it. `POST /hook/context` is the
+second path: the plugin calls it at session start and before every prompt, so relevant memory is
+added without that decision.
 
-**Recall tiers** control what gets injected, independent of a memory's subject `type`:
-
-| tier | behavior |
-| --- | --- |
-| `always` | Bypasses relevance gating — injected on every message, full text, under a char budget. |
-| `relevance` (default) | Gated and ranked by similarity; renders as compact fact lines, not full content. |
-| `manual` | Never auto-injected — explicit `memory_search`/`memory_list` only. |
-
-Retrieval details:
-
-- **Scope.** Every memory is global (`project = ''`) or belongs to one project. A hook call
-  searches global plus the project resolved from its folder. Other projects contribute only
-  semantic hits above `CONTINUUM_HOOK_CROSS_PROJECT_FLOOR` (default 0.82, at most
-  `CONTINUUM_HOOK_CROSS_PROJECT_LIMIT`), labelled "(from project …)". Standing rules come only from
-  global and the current project.
-- **Embedded once.** The query is embedded a single time and reused for the gate and for every
-  memory and fact search.
-- **Gate.** The current scope is searched only if its best memory or fact clears
-  `CONTINUUM_HOOK_RELEVANCE_GATE` (default 0.72). bge-small scores even unrelated text around
-  0.65–0.70, so vague prompts ("write a commit message") inject nothing.
-- **Relative floor.** Past the gate, each semantic hit must sit within `CONTINUUM_HOOK_ITEM_MARGIN`
-  (default 0.05) of the best match of its kind (memories and facts separately) and above
-  `CONTINUUM_HOOK_ITEM_FLOOR` (default 0.55). Only the tight cluster around
-  the best match rides along. Lexical hits are exact-term matches and are kept.
-- **Ranked together.** Global, project and cross-project results are deduped and ranked together
-  (memories: `top_k`, facts: `CONTINUUM_HOOK_FACT_LIMIT`), not concatenated.
-- **Short prompts** (under `CONTINUUM_HOOK_QUERY_EXPAND_CHARS`, usually deictic — "do the same for
-  the other one") get the last 6 transcript turns folded into the query.
-- **Link fan-out:** matches fan out one hop along hand-curated `[[wikilinks]]`
-  (`CONTINUUM_HOOK_LINK_FANOUT`), a stronger relatedness signal than raising `top_k`.
-
-**Per-session dedup.** Hooks send Claude Code's `session_id`. The server keeps, in Redis per
-account and session (`CONTINUUM_HOOK_SESSION_TTL_SECONDS`, default 24h), the digest of the standing
-rules last sent and the memories/facts already surfaced:
-
-- `SessionStart` (startup, resume, clear, compact) calls `/hook/context` with
-  `event: "session_start"`: it returns the project note and standing rules, and resets the
-  session's record — compaction or `/clear` removed earlier injections from the model's view.
-- Each prompt then gets standing rules only if they changed mid-session (marked "updated"), and
-  only memories/facts this session hasn't been shown.
-- Hooks that send no `session_id` (older installs) keep the inject-everything behaviour. A Redis
-  failure degrades to sending, never to dropping.
+- **Session start** returns the standing instructions and the project entity's current facts.
+- **Each prompt** returns current facts and notes about the entities the prompt (or the last few
+  turns) names, at most 8 stated facts and 3 notes. The hook never injects inferred facts.
+- **No repeats.** The plugin sends the ids already shown in the session as `exclude`, and a digest of
+  the instructions, which are repeated only when they change.
+- **Scope.** Global entities plus the current project; other projects stay hidden.
+- Every call is logged like a tool call, so injections appear in the Activity view.
 
 ### The plugin
 
@@ -123,10 +93,10 @@ and shows the update commands if it is newer than the installed version. It neve
 itself, and stays silent if the check fails. Create `~/.continuum/update-check-disabled` to stop
 the check.
 
-Prompts and transcripts have common password and key patterns replaced with `[redacted]` before
+Prompts have common password and key patterns replaced with `[redacted]` before
 they are sent. This is pattern matching, so it cannot recognise every secret.
 
-Touching `~/.continuum/hook-disabled` turns both hooks off.
+Touching `~/.continuum/hook-disabled` turns the hooks off.
 
 Projects are resolved on the server from what the hook sends. The hook walks up from Claude
 Code's `cwd` to the enclosing git repo (a `.git` directory, or a `.git` file for worktrees and
@@ -139,19 +109,9 @@ recorded as seen, so a repo cloned on Linux and on Windows resolves to the same 
 any repo nothing is sent and only global memory is used. `CONTINUUM_PROJECT=<slug>` in the
 environment overrides detection (`-` forces global).
 
-## Saving
-
-Memory is written when the assistant calls `memory_save`, when you add or import text on the
-dashboard, or by the replay command. The server's instructions tell every connected client to
-search before answering, to save durable things as plain sentences, and to save a decision together
-with its reason. The plugin does not upload conversations.
-
-- **Unchanged saves are free.** `memory_save` with identical content skips re-embedding and the
-  LLM graph extraction.
-
 ## Tests
 
 ```bash
-cd core-mcp && PYTHONPATH=. uv run pytest tests   # hook context assembly, storage
+cd core-mcp && PYTHONPATH=. uv run pytest tests   # memory write path, retrieval, jobs, routes
 node --test plugin/test/plugin.test.js    # plugin hooks against a fake server
 ```

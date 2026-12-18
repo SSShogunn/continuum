@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 import asyncpg
 
 from app.infra import pg
-from app.v2 import store, upsert
+from app.memory import store, upsert
 
 DEFAULT_DB = "postgresql://continuum:devonly@127.0.0.1:55432/continuum_v2"
 TABLES = ("fact", "note", "instruction", "job", "source", "entity_alias", "entity", "attribute_alias", "attribute")

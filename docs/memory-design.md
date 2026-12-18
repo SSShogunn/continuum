@@ -1,6 +1,6 @@
-# Continuum memory v2 — plan
+# Continuum memory: design
 
-Branch: `refactor/memory-v2`. Status: built except the cutover (see section 15).
+Written as the plan for the rebuild and kept as the design record. Section 15 says what was built and what was left out.
 
 ## 1. One-paragraph summary
 
@@ -529,8 +529,7 @@ Names kept where possible so Claude.ai connectors and the plugin keep working.
 | `/internal/projects`, `/internal/project/delete` | Project list with entity counts, delete a project |
 | `/internal/account/*`, `/internal/stats*`, `/internal/activity` | Kept |
 
-With the flag on, the v1 memory routes and tools are not registered, and Redis is started only if
-`CONTINUUM_REDIS_URL` is set.
+The old memory routes and tools are gone, and nothing uses Redis.
 
 ## 9. Services and state
 
@@ -676,24 +675,25 @@ nothing.
 | # | Phase | Deliverable | Done when |
 |---|---|---|---|
 | 0 | Plan | This document, branch | Reviewed |
-| 1 | Schema + store | Alembic revision with v2 tables; `app/v2/store.py` with every SQL statement; seed attributes | Invariant tests for upsert, uniqueness and history pass |
+| 1 | Schema + store | Alembic revision with v2 tables; `app/memory/store.py` with every SQL statement; seed attributes | Invariant tests for upsert, uniqueness and history pass |
 | 2 | Write path | `extract.py` (contract, cache, budget), `validate.py`, `resolve.py`, `upsert.py` | Extraction fixtures replay from cache; validation tests pass |
-| 3 | Read path | `recall.py`, `render.py`; `/hook/context` v2 behind `CONTINUUM_MEMORY_V2=1` | Recall invariants pass; output format fixed |
+| 3 | Read path | `recall.py`, `render.py`; `/hook/context` | Recall invariants pass; output format fixed |
 | 4 | Jobs | `jobs.py` loop in `core-mcp`; `memory_save` and imports enqueue v2 jobs | Saving works end-to-end locally without Redis |
 | 5 | Replay + eval | Replay command; golden set; metrics report v1 vs v2 | Metrics table filled; v2 beats v1 on precision and context size |
 | 6 | Surfaces | MCP tools, internal endpoints, backend routes, frontend pages | Dashboard usable on v2 data |
 | 7 | Plugin | Client-side dedup, version bump | Plugin tests pass |
-| 8 | Cutover | Flag removed; compose drops `redis` and `worker`; migration drops v1 tables; v1 modules deleted; `docs/architecture.md` rewritten | Production on v2, v1 code gone |
+| 8 | Cutover | Flag removed; compose drops `redis` and `worker`; old modules deleted; `docs/architecture.md` rewritten. The old tables stay in the database as the source for the replay command | Old code gone |
 
-Each phase is reviewable on its own; v1 keeps serving production until phase 8.
+Each phase was reviewable on its own.
 
-Status on 2026-12-16: phases 1 to 4, 6 and 7 are built. Phase 5 has the replay command; the golden
-set and the v1 comparison are not done. Nothing from phase 3 on has been run with a real model.
-Phase 8 waits for testing.
+Status: every phase is built and the cutover is done in code. The replay command copies standing
+rules from the old tables (`--standing-only`, `--all-projects`, `--skip-project`). The golden set and
+a scored comparison with the old system were not done. Session capture was dropped: memory is written
+by the assistant, the dashboard and the replay command.
 
 ## 16. Code layout
 
-New, in `core-mcp/app/v2/`:
+In `core-mcp/app/memory/`:
 
 | Module | Responsibility |
 |---|---|

@@ -5,8 +5,8 @@ import uuid
 import pytest
 
 from app.infra import pg
-from app.v2 import jobs, store
-from app.v2.extract import BudgetExceeded, EntityOut, FactOut
+from app.memory import jobs, store
+from app.memory.extract import BudgetExceeded, EntityOut, FactOut
 
 DB_URL = os.environ.get("CONTINUUM_TEST_DATABASE_URL")
 needs_db = pytest.mark.skipif(not DB_URL, reason="CONTINUUM_TEST_DATABASE_URL not set")

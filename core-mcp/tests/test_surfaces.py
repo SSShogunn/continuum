@@ -10,7 +10,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from app.infra import pg
-from app.v2 import routes, store, tools
+from app.memory import routes, store, tools
 
 DB_URL = os.environ.get("CONTINUUM_TEST_DATABASE_URL")
 needs_db = pytest.mark.skipif(not DB_URL, reason="CONTINUUM_TEST_DATABASE_URL not set")
@@ -27,19 +27,16 @@ asyncio.run(main())
 """
 
 
-@pytest.mark.parametrize(("flag", "tool", "route"), [("0", "memory_delete", "/internal/memory/save"),
-                                                     ("1", "memory_forget", "/internal/entities")])
-def test_the_flag_chooses_one_set_of_tools_and_routes(flag, tool, route):
-    env = {**os.environ, "CONTINUUM_MEMORY_V2": flag, "PYTHONPATH": "."}
+def test_the_server_exposes_the_memory_tools_and_routes():
     result = subprocess.run(
-        [sys.executable, "-c", LIST], env=env, capture_output=True, text=True, timeout=60,
-        cwd=Path(__file__).resolve().parents[1],
+        [sys.executable, "-c", LIST], env={**os.environ, "PYTHONPATH": "."}, capture_output=True, text=True,
+        timeout=60, cwd=Path(__file__).resolve().parents[1],
     )
-    names, paths = result.stdout.strip().splitlines()[-2:]
-    assert tool in names.split(",")
-    assert route in paths.split(",")
-    assert ("memory_forget" in names) is (flag == "1")
-    assert ("/internal/memory/save" in paths) is (flag == "0")
+    names, paths = (set(line.split(",")) for line in result.stdout.strip().splitlines()[-2:])
+    assert {"memory_save", "memory_search", "memory_history", "memory_forget", "memory_list"} <= names
+    assert "memory_delete" not in names
+    assert {"/hook/context", "/internal/entities", "/internal/account/purge", "/internal/stats"} <= paths
+    assert "/internal/memory/save" not in paths
 
 
 @pytest.fixture(scope="module")

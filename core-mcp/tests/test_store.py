@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.infra import pg
-from app.v2 import registry, store
+from app.memory import registry, store
 
 DB_URL = os.environ.get("CONTINUUM_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DB_URL, reason="CONTINUUM_TEST_DATABASE_URL not set")

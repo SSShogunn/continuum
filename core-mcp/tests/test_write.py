@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 import pytest
 
 from app.infra import pg
-from app.v2 import store, upsert, validate
-from app.v2.extract import BudgetExceeded, EndedFact, EndedFacts, EntityOut, Extraction, FactOut, InstructionOut, NoteOut
+from app.memory import store, upsert, validate
+from app.memory.extract import BudgetExceeded, EndedFact, EndedFacts, EntityOut, Extraction, FactOut, InstructionOut, NoteOut
 
 DB_URL = os.environ.get("CONTINUUM_TEST_DATABASE_URL")
 needs_db = pytest.mark.skipif(not DB_URL, reason="CONTINUUM_TEST_DATABASE_URL not set")

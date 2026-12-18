@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.infra import pg
-from app.v2 import replay, store
+from app.memory import replay, store
 
 DB_URL = os.environ.get("CONTINUUM_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DB_URL, reason="CONTINUUM_TEST_DATABASE_URL not set")
@@ -60,6 +60,8 @@ async def seed(conn, owner):
     await remember(conn, owner, 4, "login", "The demo password is hunter2.")
     await remember(conn, owner, 5, "office", "The work build runs on Jenkins.", project="work")
     await remember(conn, owner, 6, "unwanted", "Something to leave out.")
+    await remember(conn, owner, 7, "home-rule", "Reply briefly.", project="home", recall="always")
+    await remember(conn, owner, 8, "work-rule", "Use the work VPN.", project="work", recall="always")
 
 
 def names(rows):
@@ -83,7 +85,7 @@ def test_only_chosen_projects_are_planned_and_passwords_are_held_back(run):
 
     planned, jobs = run(work)
 
-    assert names(planned.instructions) == ["rule"]
+    assert names(planned.instructions) == ["rule", "home-rule"]
     assert names(planned.extract) == ["older", "newer"]
     assert names(planned.held) == ["login"]
     assert jobs == []
@@ -105,4 +107,20 @@ def test_applying_queues_oldest_first_and_saves_rules_without_the_model(run):
     ]
     assert {(job["kind"], job["source_kind"]) for job in jobs} == {("replay", "replay")}
     assert jobs[0]["at"] == START + timedelta(days=1)
-    assert [(row["slug"], row["text"]) for row in instructions] == [("rule", "Always answer in English.")]
+    assert [(row["slug"], row["text"]) for row in instructions] == [
+        ("rule", "Always answer in English."), ("home-rule", "Reply briefly.")
+    ]
+
+
+def test_standing_rules_from_every_project_but_the_skipped_ones(run):
+    async def work(conn, owner):
+        await seed(conn, owner)
+        return await replay.plan(
+            conn, owner, [], [], all_projects=True, skip_projects=["work"], standing_only=True
+        )
+
+    planned = run(work)
+
+    assert names(planned.instructions) == ["rule", "home-rule"]
+    assert planned.extract == []
+    assert planned.held == []

@@ -4,8 +4,8 @@ from fastmcp.exceptions import ToolError
 
 from .. import auth
 from ..infra import pg
-from ..memory import projects
-from ..memory.embeddings import embed
+from . import projects
+from .embeddings import embed
 from . import jobs, render, store, validate
 from .recall import TOOL, recall
 from .registry import normalize_name

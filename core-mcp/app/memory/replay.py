@@ -14,12 +14,17 @@ class Plan(NamedTuple):
     held: list
 
 
-async def plan(conn, owner: str, projects: list[str], skip: list[str]) -> Plan:
+async def plan(
+    conn, owner: str, projects: list[str], skip: list[str],
+    *, all_projects: bool = False, skip_projects: list[str] = (), standing_only: bool = False,
+) -> Plan:
     rows = await conn.fetch(
         "SELECT name, project, recall, content, updated_at FROM memory "
-        "WHERE owner = $1 AND archived_at IS NULL AND project = ANY($2::text[]) AND NOT name = ANY($3::text[]) "
+        "WHERE owner = $1 AND archived_at IS NULL "
+        "AND ($2 OR project = ANY($3::text[])) AND NOT project = ANY($4::text[]) "
+        "AND NOT name = ANY($5::text[]) AND (NOT $6 OR recall = 'always') "
         "ORDER BY updated_at, name",
-        owner, ["", *projects], skip,
+        owner, all_projects, ["", *projects], list(skip_projects), skip, standing_only,
     )
     result = Plan([], [], [])
     for row in rows:
@@ -68,21 +73,27 @@ async def run(args) -> None:
     await pg.start()
     try:
         async with pg.pool().acquire() as conn:
-            planned = await plan(conn, args.owner, args.project, args.skip)
+            planned = await plan(
+                conn, args.owner, args.project, args.skip,
+                all_projects=args.all_projects, skip_projects=args.skip_project, standing_only=args.standing_only,
+            )
             print(describe(planned))
             if not args.apply:
                 print("Dry run. Nothing was written. Add --apply to do it.")
                 return
             queued = await apply(conn, args.owner, planned)
-            print(f"Queued {queued} job(s). The server works through them while CONTINUUM_MEMORY_V2=1.")
+            print(f"Queued {queued} job(s). The server works through them.")
     finally:
         await pg.stop()
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Rebuild v2 memory from the old memory table.")
+    parser = argparse.ArgumentParser(description="Copy memories from the old memory table into the new memory.")
     parser.add_argument("--owner", default="", help="account whose memories to replay")
     parser.add_argument("--project", action="append", default=[], help="project to include besides global; repeatable")
+    parser.add_argument("--all-projects", action="store_true", help="include every project, not only the named ones")
+    parser.add_argument("--skip-project", action="append", default=[], help="project to leave out; repeatable")
+    parser.add_argument("--standing-only", action="store_true", help="only memories marked to be injected every time")
     parser.add_argument("--skip", action="append", default=[], help="memory name to leave out; repeatable")
     parser.add_argument("--apply", action="store_true", help="write; without it this only lists")
     asyncio.run(run(parser.parse_args()))
