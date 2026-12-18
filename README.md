@@ -96,11 +96,15 @@ Then open <http://localhost:3000>, sign up, and connect a client to
 `http://localhost:8788/mcp`. Migrations run on boot. To point the plugin at your local server,
 start Claude Code with `CONTINUUM_MCP_URL=http://localhost:8788`.
 
-Tests:
+Tests. The core tests need a Postgres with pgvector; start a throwaway one:
 
 ```bash
-cd core-mcp && PYTHONPATH=. uv run pytest tests
-node --test plugin/test/plugin.test.js
+docker run -d --name continuum-test-db -e POSTGRES_USER=continuum -e POSTGRES_PASSWORD=devonly \
+  -e POSTGRES_DB=continuum_test -p 127.0.0.1:55432:5432 pgvector/pgvector:pg16
+export URL=postgresql://continuum:devonly@127.0.0.1:55432/continuum_test
+cd core-mcp && CONTINUUM_DATABASE_URL=$URL uv run alembic upgrade head
+PYTHONPATH=. CONTINUUM_TEST_DATABASE_URL=$URL uv run pytest tests
+cd .. && node --test plugin/test/plugin.test.js
 ```
 
 ## Project structure
