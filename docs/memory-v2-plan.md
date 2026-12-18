@@ -34,7 +34,7 @@ are not facts.
 | **Relation** | A fact whose value is another entity (this is the graph) | `Caddy RUNS_ON atlas` |
 | **Note** | Knowledge that is not a single fact: a how-to, a decision with its reasons | `atlas › Echo Dot stereo streaming` |
 | **Instruction** | A standing rule or preference for the assistant | "never add code comments" |
-| **Source** | The raw text facts and notes came from | a capture chunk, a `memory_save` call, a replayed v1 memory |
+| **Source** | The raw text facts and notes came from | a `memory_save` call, an import, a replayed v1 memory |
 
 The rule that keeps the graph clean: **a node must be something that can have more than one fact
 about it.** IPs, ports, dates, versions and paths are values, never entities.
@@ -341,7 +341,7 @@ text ──► source row (dedup by text_hash)
 
 ```mermaid
 flowchart TD
-    A["Text arrives: memory_save, session capture, replay"] --> B["Store as a source, skip if the same hash exists"]
+    A["Text arrives: memory_save, import, replay"] --> B["Store as a source, skip if the same hash exists"]
     B --> C{"Cached answer for this text, prompt and registry slice?"}
     C -->|yes| E["Validate"]
     C -->|no| D["One LLM call proposes entities, facts, notes, instructions"]
@@ -396,8 +396,8 @@ call to do it too made it get standing instructions wrong.
    extractor and a cardinality from the seed list, defaulting to `many`.
 4. `statement` ≤ 300 chars, note `body` ≤ 2,000 chars, instruction `text` ≤ 600 chars.
 5. A deliberate save or replay of 80 characters or more that yields nothing is kept as a note on
-   its closest entity, so a missed extraction never loses knowledge. Session captures are not,
-   because that would store conversation noise.
+   its closest entity, or on the project's own entity when none is found, so a missed extraction
+   rarely loses knowledge.
 6. Secrets are redacted before the text is stored or sent to the model. This catches known key
    formats and phrases such as "the password is …"; it is not a guarantee.
 7. A fact value must appear in the source text (relations, dates and yes/no values excepted), so
@@ -513,7 +513,6 @@ Names kept where possible so Claude.ai connectors and the plugin keep working.
 | Endpoint | v2 |
 |---|---|
 | `POST /hook/context` | `recall` with hook limits; `session_start` returns instructions + project note. Same request shape. |
-| `POST /hook/session` | Inserts a source per chunk and an `extract` job. Same request shape. |
 
 ### Internal (backend → core-mcp)
 
@@ -680,7 +679,7 @@ nothing.
 | 1 | Schema + store | Alembic revision with v2 tables; `app/v2/store.py` with every SQL statement; seed attributes | Invariant tests for upsert, uniqueness and history pass |
 | 2 | Write path | `extract.py` (contract, cache, budget), `validate.py`, `resolve.py`, `upsert.py` | Extraction fixtures replay from cache; validation tests pass |
 | 3 | Read path | `recall.py`, `render.py`; `/hook/context` v2 behind `CONTINUUM_MEMORY_V2=1` | Recall invariants pass; output format fixed |
-| 4 | Jobs | `jobs.py` loop in `core-mcp`; `/hook/session` and `memory_save` enqueue v2 jobs | Capture works end-to-end locally without Redis |
+| 4 | Jobs | `jobs.py` loop in `core-mcp`; `memory_save` and imports enqueue v2 jobs | Saving works end-to-end locally without Redis |
 | 5 | Replay + eval | Replay command; golden set; metrics report v1 vs v2 | Metrics table filled; v2 beats v1 on precision and context size |
 | 6 | Surfaces | MCP tools, internal endpoints, backend routes, frontend pages | Dashboard usable on v2 data |
 | 7 | Plugin | Client-side dedup, version bump | Plugin tests pass |

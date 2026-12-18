@@ -127,6 +127,8 @@ async def ingest(
 
         if fallback:
             target = next(iter(ids.values()), None) or next((row["id"] for row in mentioned), None)
+            if target is None and project:
+                target = await store.ensure_entity(conn, owner, project, "project", project=project)
             if target is not None:
                 title = text.splitlines()[0][:80]
                 await store.put_note(conn, owner, target, title, text[: validate.MAX_NOTE], source_id)

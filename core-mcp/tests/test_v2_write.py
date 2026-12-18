@@ -157,6 +157,22 @@ def test_the_text_is_kept_as_a_note_when_nothing_is_extracted(writer):
 
 
 @needs_db
+def test_a_note_without_any_entity_goes_on_the_project(writer):
+    text = "Budget rule: skip raises when spend reaches the stop threshold, because the monthly budget is the pacing gate."
+    writer.ingest(text, Extraction(), project="ads")
+    assert writer.rows("SELECT e.name, e.kind FROM note n JOIN entity e ON e.id = n.entity_id WHERE n.owner = $1") == [
+        ("ads", "project")
+    ]
+
+
+@needs_db
+def test_a_note_without_any_entity_or_project_is_not_kept(writer):
+    text = "Budget rule: skip raises when spend reaches the stop threshold, because the monthly budget is the pacing gate."
+    writer.ingest(text, Extraction())
+    assert writer.rows("SELECT count(*) FROM note WHERE owner = $1") == [(0,)]
+
+
+@needs_db
 def test_deleting_an_owner_removes_cached_extractions(writer):
     writer.ingest("atlas is a server", Extraction(entities=[ATLAS]))
     writer.run(store.delete_owner)

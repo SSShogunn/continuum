@@ -44,7 +44,7 @@ flowchart LR
 
 ## 4. Write path: what happens when you save
 
-Entry points: the `memory_save` tool, the session-end capture from the plugin, the dashboard import, and the replay command for old memories. All of them queue a job; the work happens in the background.
+Entry points: the `memory_save` tool, the dashboard import, and the replay command for old memories. All of them queue a job; the work happens in the background.
 
 ```mermaid
 flowchart TD
@@ -59,7 +59,7 @@ flowchart TD
 
 Step by step, with the file:
 
-1. **Queue** (`jobs.py`). A row in a Postgres `job` table. A loop claims one job with `FOR UPDATE SKIP LOCKED`, so two workers never take the same job. Failures retry up to 3 times with growing delays. If the daily token budget is used up, the job is moved to 00:05 UTC the next day without counting as a failure. Long captures are split into chunks of about 6000 characters.
+1. **Queue** (`jobs.py`). A row in a Postgres `job` table. A loop claims one job with `FOR UPDATE SKIP LOCKED`, so two workers never take the same job. Failures retry up to 3 times with growing delays. If the daily token budget is used up, the job is moved to 00:05 UTC the next day without counting as a failure. Long texts are split into chunks of about 6000 characters.
 2. **Redact** (`validate.redact`). Private keys, tokens, `Bearer` values, passwords in URLs and `password = ...` patterns become `[redacted]` before anything is stored or sent to the model.
 3. **Extract** (`extract.py`). One structured call to the model (`openai` SDK with `instructor`, model `gpt-5.4-nano`, no extended reasoning). The prompt lists the known attributes, the entities already known in the text, a reference date and a few examples. The answer is cached by a hash of prompt and model, so repeating a text costs nothing. The daily token count is checked before each call.
 4. **Validate** (`validate.py`). Every proposed item is checked, and anything that fails is dropped and listed as rejected:
@@ -74,7 +74,7 @@ Step by step, with the file:
    - `put_fact` decides the outcome for each fact: `confirmed` (same value seen again), `superseded` (a newer value closed the older one), `history` (an older fact arrived late and is slotted into the past), `ignored` (duplicate, or an inferred fact that would override a stated one), or `inserted`
    - ended facts are closed at the reference date
    - notes and instructions are saved
-7. **Fallback**. If nothing at all was kept and the text is at least 80 characters (and it is not a session capture), the text is saved as a note on the first entity found. Known gap: if the model found no entity, there is nothing to attach to and the text is not stored (see section 9).
+7. **Fallback**. If nothing at all was kept and the text is at least 80 characters the text is saved as a note on the first entity found, or on the project's own entity (created if missing) when the model found none. Known gap: with no entity and no project, the text is not stored (see section 9).
 
 ## 5. Read path: what happens when you ask
 
@@ -137,7 +137,7 @@ stateDiagram-v2
 ## 9. Honest limits (say these before the interviewer finds them)
 
 - The small model adds noise: invented one-off attributes, `status` used as a dumping ground, occasional wrong attribute reuse.
-- A decision with a rationale but no named thing in it can be lost. The model returns no entity, so the fallback note has nothing to attach to. A fix needs notes that can exist without an entity, which touches the schema, recall and the dashboard, so it was left out.
+- A decision with a rationale but no named thing in it is kept on the project when saved from a project. Saved with no project (global), it can still be lost, because a note needs an entity to attach to. Notes without an entity would touch the schema, recall and the dashboard, so that was left out.
 - Instructions are not linked to the text they came from, and two near-duplicate rules can both be stored.
 - The dashboard was built and type-checked but has had little manual use. v1 still serves production until the cutover.
 

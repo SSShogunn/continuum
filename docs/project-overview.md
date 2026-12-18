@@ -12,7 +12,7 @@ Say it in one breath: *"It's an MCP server that stores what an AI should remembe
 
 1. Sign up on the dashboard and create a token (or connect Claude.ai through OAuth).
 2. Install the Claude Code plugin and paste the token.
-3. Work normally. At session start the assistant receives your standing rules. On each prompt it receives the few facts and notes that relate to what you typed. When a session ends, the plugin saves what is worth keeping.
+3. Work normally. At session start the assistant receives your standing rules. On each prompt it receives the few facts and notes that relate to what you typed. When you decide something, the assistant is told to save it with the reason.
 4. Open the dashboard to browse, search, edit, export or delete memory, see the entity graph and check usage.
 
 ## 3. The big picture
@@ -41,7 +41,7 @@ flowchart LR
 | Core MCP server | `core-mcp/` | The memory engine. Exposes MCP tools and a hook endpoint, extracts facts with an LLM, stores and retrieves memory | Python 3.13, FastMCP, asyncpg, pgvector, fastembed, `openai` SDK + `instructor`, Pydantic, Alembic |
 | Backend API | `backend/` | Login, OAuth server, token minting and revocation, dashboard API that calls the core | Python, FastAPI, SQLAlchemy (async), Clerk, PyJWT, Alembic |
 | Frontend | `frontend/` | Landing page, sign-in, dashboard (memory, graph, connections, usage, export, settings) | React, TypeScript, Vite, Tailwind CSS v4, shadcn/Radix UI, d3-force (graph), Recharts, Clerk |
-| Plugin | `plugin/` | Claude Code hooks that inject memory and capture sessions | Node.js, no dependencies |
+| Plugin | `plugin/` | Claude Code hooks that inject memory into prompts | Node.js, no dependencies |
 | Infra | compose files, `.github/` | Run everything, expose it, test and release | Docker Compose, Cloudflare Tunnel, GitHub Actions |
 
 Tooling: `uv` for Python, `pnpm` for the frontend, `oxlint` for linting, `pytest` and `node --test` for tests.
@@ -95,7 +95,6 @@ Plain Node scripts registered as hooks in `plugin/hooks/hooks.json`:
 |---|---|---|
 | `SessionStart` | A session opens | Fetches standing instructions and the project's key facts |
 | `UserPromptSubmit` | Before each prompt is sent | Fetches memory relevant to the prompt and adds it to the context. Skips what was already shown in this session |
-| `PreCompact` / `SessionEnd` | Context is compacted or the session ends | Sends the transcript to be turned into memory in the background |
 
 It has no dependencies on purpose, so installing it is just a copy. It also tells you at session start when a newer version exists.
 
@@ -147,7 +146,7 @@ It has no dependencies on purpose, so installing it is just a copy. It also tell
 
 **Why a separate backend and core?** The backend deals with people and login (Clerk, OAuth, tokens). The core deals with memory and only trusts signed tokens. Neither needs the other's secrets, except one shared internal secret for revocation.
 
-**What are the limits?** The small, cheap model adds some noise, and a decision that names no specific thing can fail to be saved as a note. Both are known and listed in the docs.
+**What are the limits?** The small, cheap model adds some noise, and a decision saved outside any project that names no specific thing can fail to be kept as a note. Both are known and listed in the docs.
 
 **What would you do next?** Notes that do not need an entity, a stricter rule against invented attributes, and building a test set from real prompts.
 
