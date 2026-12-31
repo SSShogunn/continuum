@@ -1,6 +1,6 @@
 {
   "name": "continuum",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Persistent memory for Claude Code: memory tools, relevant context on every prompt, and automatic capture",
   "author": { "name": "Aman Singh" },
   "homepage": "https://continuum.sshogunn.org",
@@ -18,13 +18,13 @@
     "auto_capture": {
       "type": "boolean",
       "title": "Automatic capture",
-      "description": "Send each prompt and final answer to Continuum so decisions and fixes are remembered",
+      "description": "Send each prompt and final answer to Continuum so decisions and fixes are remembered. Turning this off still sends prompts to look up relevant memory",
       "default": true
     },
     "capture_exclude": {
       "type": "string",
       "title": "Never capture from",
-      "description": "Comma-separated folder names, paths or git remotes, for example work-repo,github.com/acme",
+      "description": "Comma-separated folder names, paths or git remotes, for example work-repo,github.com/acme. Prompts from these are neither saved nor used for memory lookup",
       "default": ""
     }
   }

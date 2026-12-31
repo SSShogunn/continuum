@@ -4,7 +4,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
-const { DATA_DIR, apiToken, disabled, post, projectFields, redact, runHook } = require("./lib");
+const { DATA_DIR, apiToken, captureOff, excluded, post, projectFields, redact, runHook } = require("./lib");
 
 const QUEUE_DIR = path.join(DATA_DIR, "capture");
 const TIMEOUT_MS = 10000;
@@ -18,20 +18,6 @@ const HARNESS_BLOCKS =
 
 function clean(text, limit) {
   return redact(String(text || "").replace(HARNESS_BLOCKS, "").trim()).slice(0, limit);
-}
-
-function excluded(cwd, fields) {
-  const patterns = (process.env.CLAUDE_PLUGIN_OPTION_CAPTURE_EXCLUDE || "")
-    .split(",")
-    .map((pattern) => pattern.trim().toLowerCase())
-    .filter(Boolean);
-  if (!patterns.length) return false;
-  const home = process.env.CLAUDE_PROJECT_DIR || "";
-  const places = [cwd, home, ...Object.values(fields), ...Object.values(projectFields(home))]
-    .filter(Boolean)
-    .join("\n")
-    .toLowerCase();
-  return patterns.some((pattern) => places.includes(pattern));
 }
 
 function entryName(sessionId, promptId) {
@@ -130,8 +116,7 @@ async function flush(token, data, currentAt) {
 
 runHook(async (data) => {
   const token = apiToken();
-  if (!token || disabled("capture-disabled")) return;
-  if (process.env.CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE === "false") return;
+  if (!token || captureOff()) return;
   if (data.agent_id || !data.session_id || !data.prompt_id) return;
 
   const fields = projectFields(data.cwd || "");

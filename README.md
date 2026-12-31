@@ -51,8 +51,10 @@ How the memory pipeline and plugin work: [docs/architecture.md](docs/architectur
    - **Claude.ai:** Settings → Connectors → Add custom connector → `https://continuum-mcp.sshogunn.org/mcp`
 
 The plugin brings the memory tools, relevant context on every prompt and automatic capture. To stop
-capture, turn off **Automatic capture** under continuum in `/plugin`, list folders or git remotes
-under **Never capture from**, or create `~/.continuum/capture-disabled`. Tokens expire
+capture, turn off **Automatic capture** under continuum in `/plugin` or create
+`~/.continuum/capture-disabled`; prompts are then still sent to look up relevant memory, but are not
+saved. Folders or git remotes listed under **Never capture from** send no prompts at all, and get no
+automatic context except your global standing instructions. To stop the hooks entirely, create `~/.continuum/hook-disabled`. Tokens expire
 after one year; passwords and keys matching common patterns are removed before anything is sent.
 The plugin tells you at session start when a newer version is out; update steps and version pinning
 are on the [releases page](https://github.com/SSShogunn/continuum/releases).

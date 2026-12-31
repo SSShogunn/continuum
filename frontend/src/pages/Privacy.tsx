@@ -68,8 +68,9 @@ export default function Privacy() {
             </p>
             <p>
               <strong>Prompts.</strong> The plugin sends each prompt, with a few recent turns of the
-              conversation, so relevant memory can be added to it. The first 200 characters of the
-              prompt appear in your activity log.
+              conversation, so relevant memory can be added to it. With automatic capture on, the first
+              200 characters of the prompt appear in your activity log. Folders and repositories you
+              exclude in the plugin's settings send no prompts.
             </p>
             <p>
               <strong>Secrets.</strong> Before sending prompts, the plugin removes common password

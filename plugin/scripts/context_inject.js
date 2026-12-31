@@ -7,7 +7,9 @@ const {
   DATA_DIR,
   USER_DIR,
   apiToken,
+  captureOff,
   disabled,
+  excluded,
   post,
   projectFields,
   redact,
@@ -33,6 +35,18 @@ const REJECTED_MESSAGE =
   "Continuum: your token was rejected, so memory context is paused. " +
   "Create a new token on the dashboard's Connections page, then update it under continuum in /plugin.";
 
+function allowedLines(lines) {
+  const verdicts = new Map();
+  let cwd = "";
+  return lines.filter((line) => {
+    try {
+      cwd = JSON.parse(line).cwd || cwd;
+    } catch {}
+    if (!verdicts.has(cwd)) verdicts.set(cwd, excluded(cwd, projectFields(cwd)));
+    return !verdicts.get(cwd);
+  });
+}
+
 function recentTurns(transcriptPath) {
   if (!transcriptPath) return "";
   let raw;
@@ -41,7 +55,7 @@ function recentTurns(transcriptPath) {
   } catch {
     return "";
   }
-  return turnsOf(raw.split("\n"), RECENT_TURN_CHARS)
+  return turnsOf(allowedLines(raw.split("\n")), RECENT_TURN_CHARS)
     .slice(-RECENT_TURNS)
     .map((turn) => turn.text)
     .join("\n")
@@ -96,7 +110,10 @@ runHook(async (data) => {
   const event = data.hook_event_name === "SessionStart" ? "SessionStart" : "UserPromptSubmit";
   const payload = {};
   if (data.session_id) payload.session_id = data.session_id;
-  Object.assign(payload, projectFields(data.cwd || ""));
+  const fields = projectFields(data.cwd || "");
+  const hidden = excluded(data.cwd, fields);
+  if (hidden && event === "UserPromptSubmit") return;
+  if (!hidden) Object.assign(payload, fields);
 
   if (event === "SessionStart") {
     payload.event = "session_start";
@@ -105,6 +122,7 @@ runHook(async (data) => {
     const prompt = data.prompt || "";
     if (!prompt) return;
     payload.query = redact(prompt);
+    if (captureOff()) payload.log = false;
     const recent = recentTurns(data.transcript_path || "");
     if (recent) payload.recent = recent;
   }

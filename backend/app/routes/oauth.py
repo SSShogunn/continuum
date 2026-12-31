@@ -15,6 +15,7 @@ from app.config import settings
 from app.db import get_session
 from app.deps import get_current_user
 from app.models import McpToken, OAuthClient, OAuthCode
+from app.redirects import client_display_name, redirect_uri_allowed
 from app.routes.sessions import issue_session, refresh_token_grant
 
 router = APIRouter(tags=["oauth"])
@@ -57,6 +58,14 @@ class RegisterRequest(BaseModel):
 async def register_client(
     body: RegisterRequest, session: AsyncSession = Depends(get_session)
 ):
+    if not body.redirect_uris or not all(map(redirect_uri_allowed, body.redirect_uris)):
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": "invalid_redirect_uri",
+                "error_description": "Redirect URIs must use https, http on localhost, or an app scheme",
+            },
+        )
     client_secret = secrets.token_urlsafe(32)
     client = OAuthClient(
         clientSecret=client_secret,
@@ -93,6 +102,8 @@ async def authorize(
         raise HTTPException(400, "Unknown client_id")
     if redirect_uri not in client.redirectUris:
         raise HTTPException(400, "redirect_uri not registered for this client")
+    if not redirect_uri_allowed(redirect_uri):
+        raise HTTPException(400, "redirect_uri is not allowed")
     if response_type != "code":
         raise HTTPException(400, "Only response_type=code is supported")
     _require_pkce(code_challenge, code_challenge_method)
@@ -108,6 +119,19 @@ async def authorize(
 
     frontend = settings.CONTINUUM_FRONTEND_URL.rstrip("/")
     return RedirectResponse(f"{frontend}/oauth-connect?{urllib.parse.urlencode(params)}")
+
+
+@router.get("/api/oauth/client")
+async def client_details(
+    client_id: str,
+    redirect_uri: str,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    client = await session.get(OAuthClient, client_id)
+    if not client or redirect_uri not in client.redirectUris or not redirect_uri_allowed(redirect_uri):
+        raise HTTPException(400, "This app sent an address Continuum does not accept")
+    return {"name": client_display_name(client.name), "redirect_uri": redirect_uri}
 
 
 class CompleteRequest(BaseModel):
@@ -127,6 +151,8 @@ async def authorize_complete(
     client = await session.get(OAuthClient, body.client_id)
     if not client or body.redirect_uri not in client.redirectUris:
         raise HTTPException(400, "Invalid client or redirect_uri")
+    if not redirect_uri_allowed(body.redirect_uri):
+        raise HTTPException(400, "redirect_uri is not allowed")
     _require_pkce(body.code_challenge, body.code_challenge_method)
 
     code = secrets.token_urlsafe(32)

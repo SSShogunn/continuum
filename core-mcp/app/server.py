@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import html
 import json
 import logging
 import os
@@ -13,17 +14,19 @@ from fastmcp import FastMCP
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from mcp.types import Icon
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from . import auth
 from .infra import db, pg
 from .memory import embeddings, hook, jobs, projects, routes, store, tools
 from .memory.embeddings import embed
+from .redaction import redact
 
 load_dotenv()
 
 
-ICON_PATH = Path(__file__).parent / "icons" / "logo.svg"
+ICONS_DIR = Path(__file__).parent / "icons"
+ICON_PATH = ICONS_DIR / "logo.svg"
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -110,6 +113,16 @@ mcp.add_middleware(RequestLoggingMiddleware())
 @mcp.custom_route("/icon.svg", methods=["GET"])
 async def serve_app_icon(request: Request) -> Response:
     return Response(ICON_PATH.read_bytes(), media_type="image/svg+xml")
+
+
+@mcp.custom_route("/favicon.ico", methods=["GET"])
+async def serve_favicon(request: Request) -> Response:
+    return Response((ICONS_DIR / "favicon.ico").read_bytes(), media_type="image/x-icon")
+
+
+@mcp.custom_route("/apple-touch-icon.png", methods=["GET"])
+async def serve_touch_icon(request: Request) -> Response:
+    return Response((ICONS_DIR / "apple-icon.png").read_bytes(), media_type="image/png")
 
 
 def _check_internal_secret(request: Request) -> bool:
@@ -213,6 +226,9 @@ async def hook_capture(request: Request) -> Response:
     turns = _capture_turns(body.get("turns"))
     if not session_id or not turns:
         return JSONResponse({"error": "session_id and turns required"}, status_code=400)
+    async with pg.pool().acquire() as conn:
+        if not await store.hook_context_enabled(conn, owner):
+            return JSONResponse({"queued": 0})
     project = await _hook_project(owner, body)
     started = time.perf_counter()
     async with pg.pool().acquire() as conn:
@@ -253,9 +269,12 @@ async def hook_context(request: Request) -> Response:
                 exclude=frozenset(str(item) for item in body.get("exclude") or []),
                 digest=body.get("digest"),
             )
+    logged = {"event": body.get("event"), "project": project}
+    if body.get("log") is not False:
+        logged["query"] = redact(body.get("query") or "")[:200]
     db.log_request(
         "hook/context",
-        {"event": body.get("event"), "query": (body.get("query") or "")[:200], "project": project},
+        logged,
         "ok",
         response=json.dumps({"context": result["context"], "shown": result["shown"]}),
         duration_ms=(time.perf_counter() - started) * 1000,
@@ -340,14 +359,19 @@ async def internal_account_purge(request: Request) -> Response:
     return JSONResponse({"requests_deleted": requests_deleted})
 
 
-async def _redirect(request: Request) -> Response:
+async def _home(request: Request) -> Response:
     target = os.environ.get("CONTINUUM_REDIRECT_URL")
-    if not target:
-        return Response("Not Found", status_code=404)
-    return RedirectResponse(target)
+    link = f'<p><a href="{html.escape(target)}">About Continuum</a></p>' if target else ""
+    return HTMLResponse(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Continuum</title>'
+        '<link rel="icon" href="/favicon.ico" sizes="any">'
+        '<link rel="icon" href="/icon.svg" type="image/svg+xml">'
+        '<link rel="apple-touch-icon" href="/apple-touch-icon.png">'
+        f"</head><body><h1>Continuum</h1><p>Memory server for AI assistants.</p>{link}</body></html>"
+    )
 
 
-mcp.custom_route("/", methods=["GET"])(_redirect)
+mcp.custom_route("/", methods=["GET"])(_home)
 
 tools.register(mcp, _hook_nudge)
 routes.register(mcp, _check_internal_secret, _json_body, embed)

@@ -73,6 +73,24 @@ function textOf(message) {
   return "";
 }
 
+function excluded(cwd, fields) {
+  const patterns = (process.env.CLAUDE_PLUGIN_OPTION_CAPTURE_EXCLUDE || "")
+    .split(",")
+    .map((pattern) => pattern.trim().toLowerCase())
+    .filter(Boolean);
+  if (!patterns.length) return false;
+  const home = process.env.CLAUDE_PROJECT_DIR || "";
+  const places = [cwd, home, ...Object.values(fields), ...Object.values(projectFields(home))]
+    .filter(Boolean)
+    .join("\n")
+    .toLowerCase();
+  return patterns.some((pattern) => places.includes(pattern));
+}
+
+function captureOff() {
+  return process.env.CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE === "false" || disabled("capture-disabled");
+}
+
 function turnsOf(lines, maxChars) {
   const turns = [];
   for (const line of lines) {
@@ -192,7 +210,9 @@ module.exports = {
   DATA_DIR,
   USER_DIR,
   apiToken,
+  captureOff,
   disabled,
+  excluded,
   post,
   projectFields,
   redact,

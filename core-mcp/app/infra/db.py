@@ -4,6 +4,7 @@ import logging
 import os
 from datetime import datetime, timezone
 
+from ..redaction import redact_field, redact_values
 from . import pg
 
 logger = logging.getLogger("continuum.db")
@@ -19,6 +20,10 @@ def _truncate(value: str | None) -> str | None:
     if value is None:
         return None
     return value[:MAX_FIELD_CHARS]
+
+
+def _clean(value: str | None) -> str | None:
+    return None if value is None else _truncate(redact_field(value))
 
 
 async def _run_worker() -> None:
@@ -55,10 +60,10 @@ def log_request(
     record = (
         datetime.now(timezone.utc),
         tool,
-        _truncate(json.dumps(arguments, default=str)) if arguments is not None else None,
+        _truncate(json.dumps(redact_values(arguments), default=str)) if arguments is not None else None,
         status,
-        _truncate(response),
-        _truncate(error),
+        _clean(response),
+        _clean(error),
         duration_ms,
         owner,
     )

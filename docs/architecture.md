@@ -114,6 +114,11 @@ they are sent. This is pattern matching, so it cannot recognise every secret.
 
 Touching `~/.continuum/hook-disabled` turns the hooks off.
 
+With automatic capture off, the prompt is still sent for lookup, and is left out of the activity log.
+In a folder under **Never capture from**, no prompt is sent, and session start sends no project
+details. With the dashboard's Auto-context switch off, the server returns no context and discards
+captured turns.
+
 Projects are resolved on the server from what the hook sends. The hook walks up from Claude
 Code's `cwd` to the enclosing git repo (a `.git` directory, or a `.git` file for worktrees and
 submodules, following `commondir` to the main repo's config) and sends `repo_root` plus the

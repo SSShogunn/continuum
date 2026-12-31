@@ -6,6 +6,20 @@ import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { useApiClient } from "@/lib/api-client";
 
+const SCRIPT_SCHEMES = ["javascript:", "data:", "vbscript:", "file:", "blob:"];
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+function destinationOf(redirectUri: string) {
+  try {
+    const url = new URL(redirectUri);
+    if (url.protocol === "https:") return url.host;
+    if (url.protocol === "http:" && LOOPBACK_HOSTS.includes(url.hostname)) return "An app on this computer";
+    return `An app using ${url.protocol}//`;
+  } catch {
+    return redirectUri;
+  }
+}
+
 export default function OAuthConnectPage() {
   const { isSignedIn, isLoaded, user } = useUser();
   const navigate = useNavigate();
@@ -13,6 +27,7 @@ export default function OAuthConnectPage() {
   const api = useApiClient();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [client, setClient] = useState<{ name: string } | null>(null);
 
   const clientId = params.get("client_id") ?? "";
   const redirectUri = params.get("redirect_uri") ?? "";
@@ -33,6 +48,23 @@ export default function OAuthConnectPage() {
     }
   }, [isLoaded, isSignedIn, navigate]);
 
+  useEffect(() => {
+    if (!isSignedIn) return;
+    let current = true;
+    const query = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri });
+    api
+      .get<{ name: string }>(`/api/oauth/client?${query}`)
+      .then((data) => {
+        if (current) setClient(data);
+      })
+      .catch((e) => {
+        if (current) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [api, isSignedIn, clientId, redirectUri]);
+
   async function allow() {
     setLoading(true);
     setError(null);
@@ -44,6 +76,9 @@ export default function OAuthConnectPage() {
         code_challenge: codeChallenge || null,
         code_challenge_method: codeChallengeMethod || null,
       });
+      if (SCRIPT_SCHEMES.includes(new URL(data.redirect_url).protocol)) {
+        throw new Error("Continuum blocked an unsafe redirect address.");
+      }
       window.location.href = data.redirect_url;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -88,7 +123,8 @@ export default function OAuthConnectPage() {
             <h1 className="font-heading text-lg font-semibold tracking-tight">Connect to Continuum</h1>
           </div>
           <p className="font-mono text-sm text-muted-foreground">
-            An MCP client is requesting access to your Continuum memory.
+            An app is asking for access to your Continuum memory. Allow it only if you started
+            this connection yourself just now.
           </p>
         </div>
 
@@ -97,10 +133,19 @@ export default function OAuthConnectPage() {
             <span className="text-muted-foreground">Signed in as </span>
             <span className="text-foreground">{user?.primaryEmailAddress?.emailAddress}</span>
           </p>
-          <p>
-            <span className="text-muted-foreground">Redirect to </span>
-            <span className="break-all text-xs text-muted-foreground">{redirectUri}</span>
+        </div>
+
+        <div className="space-y-2 rounded-[var(--radius)] border border-primary/40 bg-background/60 px-4 py-3 font-mono">
+          <p className="text-[0.68rem] uppercase tracking-[0.06em] text-muted-foreground">
+            Access will be sent to
           </p>
+          <p className="break-all text-base font-semibold text-foreground">{destinationOf(redirectUri)}</p>
+          <p className="break-all text-xs text-muted-foreground">{redirectUri}</p>
+          {client && (
+            <p className="break-words text-xs text-muted-foreground">
+              {client.name ? `Calls itself "${client.name}" (not verified)` : "The app did not give a name"}
+            </p>
+          )}
         </div>
 
         <div className="font-mono text-sm text-muted-foreground">
@@ -118,7 +163,7 @@ export default function OAuthConnectPage() {
         )}
 
         <div className="flex gap-3">
-          <Button onClick={allow} disabled={loading} className="flex-1 font-mono">
+          <Button onClick={allow} disabled={loading || !client} className="flex-1 font-mono">
             {loading ? "Authorizing…" : "Allow access"}
           </Button>
           <Button onClick={() => window.close()} variant="outline" className="flex-1 font-mono">

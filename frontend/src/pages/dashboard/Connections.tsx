@@ -239,7 +239,7 @@ export default function ConnectionsPage() {
             <CardContent className="flex items-center justify-between gap-4">
               <p className="text-muted-foreground text-sm">
                 Lets the Claude Code plugin add relevant memory to every message and save facts
-                from your sessions.
+                from your sessions. When off, the server does neither.
               </p>
               <Switch
                 aria-label="Auto-context"

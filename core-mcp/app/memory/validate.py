@@ -3,6 +3,7 @@ import re
 from datetime import date
 from typing import NamedTuple
 
+from ..redaction import REDACTED, redact
 from .extract import EndedFacts, EntityOut, Extraction, FactOut, InstructionOut, NoteOut
 from .registry import MACHINE_FACTS, SOFTWARE_KINDS, TARGET_KINDS, Attribute, normalize_name
 from .resolve import attribute_for
@@ -15,7 +16,6 @@ MAX_STATEMENT = 300
 MAX_NOTE = 2000
 MAX_INSTRUCTION = 600
 MAX_TEXT_VALUE = 200
-REDACTED = "[redacted]"
 OWNED_BY_SOFTWARE = "belongs to the machine, not to software"
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -25,22 +25,6 @@ _URL = re.compile(r"([a-z][a-z0-9+.-]*://\S+|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?
 _PATH_START = re.compile(r"(/|~|\./|\.\./|[A-Za-z]:[\\/])")
 _SLUG = re.compile(r"[^a-z0-9]+")
 REPHRASED_TYPES = frozenset({"entity", "bool", "date"})
-_SECRETS = (
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)"), REDACTED),
-    (re.compile(r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"), REDACTED),
-    (re.compile(
-        r"\b(sk-[\w-]{20,}|gh[opsur]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|(AKIA|ASIA)[0-9A-Z]{16}"
-        r"|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[\w-]{35})"
-    ), REDACTED),
-    (re.compile(r"\b(Bearer\s+)[\w.~+/=-]{16,}"), rf"\g<1>{REDACTED}"),
-    (re.compile(r"\b([a-z][a-z0-9+.-]*://[^/\s:@]*:)[^/\s@]+@", re.IGNORECASE), rf"\g<1>{REDACTED}@"),
-    (re.compile(
-        r"((?:password|passwd|passphrase|secret|token|api[ _-]?key)[\w]*[\"']?"
-        r"(?:\s*[:=]\s*|[^.\n]{0,40}?\bis\s+)[\"'`]?)"
-        r"(?=[^\s\"'`]*[\d!@#$%^&*])[^\s\"'`]{5,}[^\s\"'`.,;]",
-        re.IGNORECASE,
-    ), rf"\g<1>{REDACTED}"),
-)
 
 
 class CheckedFact(NamedTuple):
@@ -106,12 +90,6 @@ def value_matches(value: str, value_type: str) -> bool:
     if value_type == "entity":
         return is_entity_name(value)
     return True
-
-
-def redact(text: str) -> str:
-    for pattern, replacement in _SECRETS:
-        text = pattern.sub(replacement, text)
-    return text
 
 
 def _flat(text: str) -> str:
