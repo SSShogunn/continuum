@@ -33,6 +33,7 @@ logger = logging.getLogger("continuum")
 
 REVOCATION_POLL_SECONDS = int(os.environ.get("CONTINUUM_REVOCATION_POLL_SECONDS", "30"))
 HOOK_SEEN_TTL_SECONDS = 35 * 24 * 3600
+MAX_CAPTURE_TURNS = 20
 
 
 async def _poll_revoked_jtis() -> None:
@@ -178,8 +179,7 @@ async def _hook_project(owner: str, body: dict) -> str:
     return ""
 
 
-@mcp.custom_route("/hook/context", methods=["POST"])
-async def hook_context(request: Request) -> Response:
+async def _hook_owner(request: Request) -> str | Response:
     if _jwt_verifier is None:
         return Response("Not configured", status_code=503)
     authz = request.headers.get("authorization", "")
@@ -188,7 +188,51 @@ async def hook_context(request: Request) -> Response:
     access_token = await _jwt_verifier.verify_token(authz[7:].strip())
     if access_token is None:
         return JSONResponse({"error": "Invalid or expired token"}, status_code=401)
-    owner = access_token.client_id
+    return access_token.client_id
+
+
+def _capture_turns(value: object) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    return [
+        {key: str(turn.get(key) or "") for key in ("id", "prompt", "answer")}
+        for turn in value[:MAX_CAPTURE_TURNS]
+        if isinstance(turn, dict) and turn.get("id")
+    ]
+
+
+@mcp.custom_route("/hook/capture", methods=["POST"])
+async def hook_capture(request: Request) -> Response:
+    owner = await _hook_owner(request)
+    if isinstance(owner, Response):
+        return owner
+    body = await _json_body(request)
+    if body is None:
+        return Response("Invalid JSON body", status_code=400)
+    session_id = str(body.get("session_id") or "")
+    turns = _capture_turns(body.get("turns"))
+    if not session_id or not turns:
+        return JSONResponse({"error": "session_id and turns required"}, status_code=400)
+    project = await _hook_project(owner, body)
+    started = time.perf_counter()
+    async with pg.pool().acquire() as conn:
+        queued = await jobs.enqueue_capture(conn, owner, session_id, turns, project=project)
+    db.log_request(
+        "hook/capture",
+        {"turns": len(turns), "project": project},
+        "ok",
+        response=json.dumps({"queued": queued}),
+        duration_ms=(time.perf_counter() - started) * 1000,
+        owner=owner,
+    )
+    return JSONResponse({"queued": queued})
+
+
+@mcp.custom_route("/hook/context", methods=["POST"])
+async def hook_context(request: Request) -> Response:
+    owner = await _hook_owner(request)
+    if isinstance(owner, Response):
+        return owner
     await _record_hook_ping(owner)
     async with pg.pool().acquire() as conn:
         if not await store.hook_context_enabled(conn, owner):

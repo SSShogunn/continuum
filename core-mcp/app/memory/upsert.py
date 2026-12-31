@@ -1,13 +1,15 @@
+import re
 from collections import Counter
 from datetime import datetime, timezone
 from typing import NamedTuple
 
 from . import embeddings
 from . import resolve, store, validate
-from .extract import MAX_OFFERED_FACTS, extract, find_ended
+from .extract import MAX_OFFERED_FACTS, extract, find_ended, shown_notes
 from .registry import normalize_name
 
 MIN_NOTE_SOURCE = 80
+_USER_TURN = re.compile(r"<user>\n(.*?)\n</user>", re.DOTALL)
 
 
 class Report(NamedTuple):
@@ -44,29 +46,38 @@ async def ingest(
 
     await store.seed_attributes(conn, owner)
     source_id, _ = await store.add_source(conn, owner, kind, text, project)
+    capture = kind == "capture"
+    said = "\n".join(_USER_TURN.findall(text)) if capture else None
+
+    shown = set()
+    if capture:
+        shown = {(row["entity_id"], row["title_norm"]) for row in await shown_notes(conn, owner, text, project)}
+
     async def attempt(rejected: tuple[str, ...] = ()):
         return await extract(
-            conn, owner, text, project=project, reference_time=reference_time, call=call, rejected=rejected
+            conn, owner, text, project=project, reference_time=reference_time, call=call, rejected=rejected,
+            capture=capture,
         )
 
     extraction = await attempt()
     attributes, attribute_aliases = await store.list_attributes(conn, owner)
     mentioned = await store.names_within(conn, owner, text)
     known = {row["norm"]: row["kind"] for row in mentioned}
-    checked = validate.check(extraction, text, attributes, attribute_aliases, known)
+    checked = validate.check(extraction, text, attributes, attribute_aliases, known, said, project)
     if any(item.endswith(validate.OWNED_BY_SOFTWARE) for item in checked.rejected):
         again = await attempt(tuple(checked.rejected))
-        checked = validate.check(again, text, attributes, attribute_aliases, known)
+        checked = validate.check(again, text, attributes, attribute_aliases, known, said, project)
     named = [row["id"] for row in mentioned]
     named += [await store.find_entity(conn, owner, entity.name) for entity in checked.entities.values()]
     offered = await store.current_facts(conn, owner, [entity_id for entity_id in named if entity_id])
     offered = offered[:MAX_OFFERED_FACTS]
     ended = []
-    if offered:
-        ended = validate.ended_facts(await find_ended(conn, owner, text, offered, call=call), text, offered)
+    closing = said if capture else text
+    if offered and closing:
+        ended = validate.ended_facts(await find_ended(conn, owner, closing, offered, call=call), closing, offered)
 
     kept_nothing = not (checked.facts or checked.notes or checked.instructions or ended)
-    fallback = kept_nothing and len(text) >= MIN_NOTE_SOURCE
+    fallback = not capture and kept_nothing and len(text) >= MIN_NOTE_SOURCE
     used = {normalize_name(item.fact.entity) for item in checked.facts}
     used |= {
         normalize_name(item.fact.value) for item in checked.facts if item.attribute.value_type == "entity"
@@ -116,14 +127,18 @@ async def ingest(
                 outcomes["ended"] += await store.close_fact(conn, owner, current["id"], reference_time)
 
         for note, vector in zip(checked.notes, bodies):
-            await store.put_note(
-                conn, owner, await entity_id(note.entity), note.title.strip(), note.body, source_id, vector
+            subject, title = await entity_id(note.entity), note.title.strip()
+            written = await store.put_note(
+                conn, owner, subject, title, note.body, source_id, vector,
+                replace=not capture or (subject, normalize_name(title)) in shown,
             )
-            notes += 1
+            notes += written is not None
 
         for instruction in checked.instructions:
-            scope = project if instruction.scope == "project" else ""
-            await store.put_instruction(conn, owner, instruction.slug, instruction.text, scope)
+            scope = project if capture or instruction.scope == "project" else ""
+            await store.put_instruction(
+                conn, owner, instruction.slug, instruction.text, scope, replace=not capture
+            )
 
         if fallback:
             target = next(iter(ids.values()), None) or next((row["id"] for row in mentioned), None)
