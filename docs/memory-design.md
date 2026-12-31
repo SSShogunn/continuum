@@ -513,6 +513,7 @@ Names kept where possible so Claude.ai connectors and the plugin keep working.
 | Endpoint | v2 |
 |---|---|
 | `POST /hook/context` | `recall` with hook limits; `session_start` returns instructions + project note. Same request shape. |
+| `POST /hook/capture` | Queues a session's prompts and answers as one `extract` job with `source.kind = capture`. |
 
 ### Internal (backend → core-mcp)
 
@@ -609,12 +610,12 @@ ones (the atlas IP fixes itself: Oct 16 value closed by Oct 31).
 
 ### Extraction evals
 
-`core-mcp/evals/run.py` runs 48 made-up cases (`cases.json`) through the real write path against
+`tests/evals/run.py`, kept locally and not in the repository, runs 48 made-up cases (`cases.json`) through the real write path against
 a disposable database: 32 to tune against and 16 held back, whose failures are never printed. It
 needs a model key and is not part of CI.
 
 ```bash
-uv run python evals/run.py --runs 2
+cd core-mcp && uv run python ../tests/evals/run.py --runs 2
 ```
 
 Results on 2026-12-16 with `gpt-5.4-nano`, no reasoning, two runs:
@@ -688,10 +689,13 @@ Each phase was reviewable on its own.
 
 Status: every phase is built and the cutover is done in code. The replay command copies standing
 rules from the old tables (`--standing-only`, `--all-projects`, `--skip-project`). The golden set and
-a scored comparison with the old system were not done. Session capture was dropped: memory is written
-by the assistant, the dashboard and the replay command.
+a scored comparison with the old system were not done. Session capture was dropped at cutover and
+brought back in plugin 0.2.0, sending each exchange as it happens (see [architecture](architecture.md)).
 
 ## 16. Code layout
+
+Prompts are Markdown files in `core-mcp/app/prompts/`, one per prompt, read once when the server
+starts. Their text is part of the extraction cache key.
 
 In `core-mcp/app/memory/`:
 

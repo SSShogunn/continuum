@@ -41,7 +41,7 @@ flowchart LR
 | Core MCP server | `core-mcp/` | The memory engine. Exposes MCP tools and a hook endpoint, extracts facts with an LLM, stores and retrieves memory | Python 3.13, FastMCP, asyncpg, pgvector, fastembed, `openai` SDK + `instructor`, Pydantic, Alembic |
 | Backend API | `backend/` | Login, OAuth server, token minting and revocation, dashboard API that calls the core | Python, FastAPI, SQLAlchemy (async), Clerk, PyJWT, Alembic |
 | Frontend | `frontend/` | Landing page, sign-in, dashboard (memory, graph, connections, usage, export, settings) | React, TypeScript, Vite, Tailwind CSS v4, shadcn/Radix UI, d3-force (graph), Recharts, Clerk |
-| Plugin | `plugin/` | Claude Code hooks that inject memory into prompts | Node.js, no dependencies |
+| Plugin | `plugin/` | Claude Code hooks that inject memory into prompts and capture each exchange | Node.js, no dependencies |
 | Infra | compose files, `.github/` | Run everything, expose it, test and release | Docker Compose, Cloudflare Tunnel, GitHub Actions |
 
 Tooling: `uv` for Python, `pnpm` for the frontend, `oxlint` for linting, `pytest` and `node --test` for tests.
@@ -120,8 +120,8 @@ It has no dependencies on purpose, so installing it is just a copy. It also tell
 ## 8. Testing and delivery
 
 - Core: `pytest` unit tests against a real Postgres, with the LLM replaced by a fake. A separate **eval suite** runs the real model on 74 sample texts and scores the facts it extracts (recall, precision, wrong notes, secret leaks), split into a tuning set and a held-out set.
-- Plugin: Node's built-in test runner, run on Ubuntu and Windows.
-- CI (GitHub Actions): validates the plugin, requires a version bump when the plugin changes, runs core tests with migrations, lints and builds the frontend, and publishes a release when the plugin version changes.
+- Plugin: Node's built-in test runner. The tests and evals are kept locally in `tests/`, outside the repository.
+- CI (GitHub Actions): validates the plugin, requires a version bump when the plugin changes, runs the database migrations, lints and builds the frontend, and publishes a release when the plugin version changes.
 
 ## 9. Interesting problems you solved
 
