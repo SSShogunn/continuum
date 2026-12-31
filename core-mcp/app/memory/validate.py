@@ -124,14 +124,22 @@ def check(
     attributes: dict[str, Attribute],
     attribute_aliases: dict[str, str],
     known_entities: dict[str, str],
+    instruction_source: str | None = None,
+    project: str = "",
 ) -> Checked:
     rejected: list[str] = []
     entities: dict[str, EntityOut] = {}
+    flat_source = _flat(source)
+    captured = instruction_source is not None
     for entity in extraction.entities:
         if entity.kind not in ENTITY_KINDS or not is_entity_name(entity.name):
             rejected.append(f"entity {entity.name!r}")
             continue
         aliases = [alias for alias in entity.aliases if is_entity_name(alias)]
+        named = any(_flat(name) in flat_source for name in (entity.name, *aliases))
+        if captured and not named and normalize_name(entity.name) not in (*known_entities, normalize_name(project)):
+            rejected.append(f"entity {entity.name!r}: not named in the source")
+            continue
         entities.setdefault(normalize_name(entity.name), entity.model_copy(update={"aliases": aliases}))
 
     kinds = dict(known_entities)
@@ -139,7 +147,6 @@ def check(
         for name in (norm, *(normalize_name(alias) for alias in entity.aliases)):
             kinds.setdefault(name, entity.kind)
     names = set(kinds)
-    flat_source = _flat(source)
 
     facts: list[CheckedFact] = []
     for fact in extraction.facts:
@@ -186,10 +193,11 @@ def check(
             rejected.append(f"note {note.title!r}")
 
     instructions: list[InstructionOut] = []
+    flat_asked = flat_source if instruction_source is None else _flat(instruction_source)
     for instruction in extraction.instructions:
         slug = _SLUG.sub("-", instruction.slug.casefold()).strip("-")
         quote = _flat(instruction.quote)
-        asked_for = bool(quote) and quote in flat_source
+        asked_for = bool(quote) and quote in flat_asked
         if slug and asked_for and 0 < len(instruction.text.strip()) <= MAX_INSTRUCTION:
             instructions.append(instruction.model_copy(update={"slug": slug, "text": instruction.text.strip()}))
         else:

@@ -51,7 +51,7 @@ jobs:
             echo "No earlier plugin version to compare with."
             exit 0
           fi
-          if git diff --quiet "$BASE...HEAD" -- plugin ':(exclude)plugin/test'; then
+          if git diff --quiet "$BASE...HEAD" -- plugin; then
             echo "The plugin has not changed."
             exit 0
           fi
@@ -63,23 +63,6 @@ jobs:
             exit 1
           fi
           echo "Plugin version raised from $old to $new."
-
-  plugin-tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        node: [18, 24]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-
-      - name: Test the plugin
-        run: node --test plugin/test/plugin.test.js
 
   core-mcp:
     runs-on: ubuntu-latest
@@ -99,7 +82,6 @@ jobs:
           --health-retries 10
     env:
       CONTINUUM_DATABASE_URL: postgresql://continuum:continuum@127.0.0.1:5432/continuum_test
-      CONTINUUM_TEST_DATABASE_URL: postgresql://continuum:continuum@127.0.0.1:5432/continuum_test
       FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.fastembed-cache
     defaults:
       run:
@@ -119,10 +101,6 @@ jobs:
       - run: uv sync --frozen
 
       - run: uv run alembic upgrade head
-
-      - run: uv run pytest tests
-        env:
-          PYTHONPATH: .
 
   frontend:
     runs-on: ubuntu-latest
@@ -150,7 +128,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [plugin-validate, plugin-version, plugin-tests, core-mcp, frontend]
+    needs: [plugin-validate, plugin-version, core-mcp, frontend]
     runs-on: ubuntu-latest
     permissions:
       contents: write

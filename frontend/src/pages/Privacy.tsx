@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ContinuumMark } from "@/components/continuum-mark";
 import { AUTHOR_NAME, AUTHOR_URL, BuiltBy } from "@/components/built-by";
 
-const LAST_UPDATED = "November 30, 2026";
+const LAST_UPDATED = "December 31, 2026";
 const REPO_URL = "https://github.com/SSShogunn/continuum";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -73,8 +73,14 @@ export default function Privacy() {
             </p>
             <p>
               <strong>Secrets.</strong> Before sending prompts, the plugin removes common password
-              and key patterns. It cannot recognise every secret. The plugin does not upload your
-              conversations; memory is only written when the assistant or you save it.
+              and key patterns. It cannot recognise every secret.
+            </p>
+            <p>
+              <strong>Conversations.</strong> With automatic capture on, which it is by default, the
+              Claude Code plugin sends each of your prompts and the assistant's final answer. The
+              server keeps this text, and facts and notes are extracted from it. Tool output and file
+              contents are not sent unless they are repeated in a prompt or an answer. You can turn
+              capture off, or exclude folders and repositories, in the plugin's settings.
             </p>
             <p>
               <strong>Activity logs.</strong> Each tool call your clients make: the tool name, its

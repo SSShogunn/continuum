@@ -19,6 +19,8 @@ instead of starting from zero every time.
 - **Facts with time** — memory is stored as facts about things, each with the time it was true.
   A newer value closes the older one instead of overwriting it, so the history stays.
 - **Decisions with reasons** — the assistant is told to save what you decide together with why.
+- **Automatic capture** — the Claude Code plugin sends each exchange in the background, and
+  decisions, solved problems and preferences are kept without anyone calling a tool.
 - **Auto-injected context** — the Claude Code plugin adds relevant memory to every prompt,
   without the model having to call a tool.
 - **OAuth 2.0** — PKCE with dynamic client registration; works with Claude.ai out of the box.
@@ -48,7 +50,9 @@ How the memory pipeline and plugin work: [docs/architecture.md](docs/architectur
      ```
    - **Claude.ai:** Settings → Connectors → Add custom connector → `https://continuum-mcp.sshogunn.org/mcp`
 
-The plugin brings the memory tools and relevant context on every prompt. Tokens expire
+The plugin brings the memory tools, relevant context on every prompt and automatic capture. To stop
+capture, turn off **Automatic capture** under continuum in `/plugin`, list folders or git remotes
+under **Never capture from**, or create `~/.continuum/capture-disabled`. Tokens expire
 after one year; passwords and keys matching common patterns are removed before anything is sent.
 The plugin tells you at session start when a newer version is out; update steps and version pinning
 are on the [releases page](https://github.com/SSShogunn/continuum/releases).
@@ -96,24 +100,13 @@ Then open <http://localhost:3000>, sign up, and connect a client to
 `http://localhost:8788/mcp`. Migrations run on boot. To point the plugin at your local server,
 start Claude Code with `CONTINUUM_MCP_URL=http://localhost:8788`.
 
-Tests. The core tests need a Postgres with pgvector; start a throwaway one:
-
-```bash
-docker run -d --name continuum-test-db -e POSTGRES_USER=continuum -e POSTGRES_PASSWORD=devonly \
-  -e POSTGRES_DB=continuum_test -p 127.0.0.1:55432:5432 pgvector/pgvector:pg16
-export URL=postgresql://continuum:devonly@127.0.0.1:55432/continuum_test
-cd core-mcp && CONTINUUM_DATABASE_URL=$URL uv run alembic upgrade head
-PYTHONPATH=. CONTINUUM_TEST_DATABASE_URL=$URL uv run pytest tests
-cd .. && node --test plugin/test/plugin.test.js
-```
-
 ## Project structure
 
 ```
 core-mcp/   MCP server and memory: extraction, validation, storage, retrieval (FastMCP)
 backend/    Web API: Clerk auth, OAuth, token management (FastAPI)
 frontend/   Dashboard, connect flow and landing page (React + Vite)
-plugin/     Claude Code plugin: hooks and memory server settings (Node) + tests
+plugin/     Claude Code plugin: hooks and memory server settings (Node)
 docs/       Architecture notes
 ```
 

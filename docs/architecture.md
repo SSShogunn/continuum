@@ -66,6 +66,21 @@ added without that decision.
 - **Scope.** Global entities plus the current project; other projects stay hidden.
 - Every call is logged like a tool call, so injections appear in the Activity view.
 
+### Automatic capture
+
+`UserPromptSubmit` writes the prompt to a queue in the plugin data folder. `Stop` runs with
+`async`, so it never delays the session, adds `last_assistant_message` to that entry and posts
+every finished entry. An entry is removed only after the server accepts it, so a failed post is
+retried at the next turn. The transcript file is not read. Subagent turns are not captured.
+
+`/hook/capture` appends the turns of one session to a single queued job, which runs after ten idle
+minutes or once it reaches the chunk size. Extraction uses its own prompt that keeps decisions,
+solved problems and preferences. Compared with a deliberate save, a capture never becomes a
+fallback note, only the user's words can set an instruction or end a fact, and it stops for the day
+after half of the daily token limit. `CONTINUUM_CAPTURE_EXTRACTION_MODEL` picks its model: over
+three runs of the seven capture eval cases, `gpt-5.4-mini` passed 18 of 21. With an earlier prompt it passed
+19 and `gpt-5.4-nano` 12. There are no held-back capture cases yet.
+
 ### The plugin
 
 `.claude-plugin/marketplace.json` makes this repository a plugin marketplace with one plugin,
@@ -77,6 +92,7 @@ added without that decision.
 | `.mcp.json` | the memory server, authenticated with that token |
 | `hooks/hooks.json` | which events run which script |
 | `scripts/context_inject.js` | `SessionStart` + `UserPromptSubmit`: calls `/hook/context`, reports newer releases |
+| `scripts/capture.js` | `UserPromptSubmit` + `Stop`: sends each exchange to `/hook/capture` |
 | `scripts/lib.js` | secret removal, project detection, server calls |
 
 Claude Code stores the token as a sensitive plugin option and passes it to the hooks as
@@ -108,10 +124,3 @@ after it, with a numeric suffix if another repo already has that name. Remotes a
 recorded as seen, so a repo cloned on Linux and on Windows resolves to the same project. Outside
 any repo nothing is sent and only global memory is used. `CONTINUUM_PROJECT=<slug>` in the
 environment overrides detection (`-` forces global).
-
-## Tests
-
-```bash
-cd core-mcp && PYTHONPATH=. uv run pytest tests   # memory write path, retrieval, jobs, routes
-node --test plugin/test/plugin.test.js    # plugin hooks against a fake server
-```

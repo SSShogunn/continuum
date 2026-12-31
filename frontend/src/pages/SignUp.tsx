@@ -90,6 +90,8 @@ export default function SignUpPage() {
     setBusy(true);
     setNotice(null);
     try {
+      await signUp.reset();
+      setStep("details");
       const { error } = await signUp.sso({
         strategy,
         redirectUrl: target,

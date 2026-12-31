@@ -189,22 +189,32 @@ async def history(conn, owner: str, entity_id: int) -> list[dict]:
 
 
 async def put_note(
-    conn, owner: str, entity_id: int, title: str, body: str, source_id: int | None = None, embedding=None
-) -> int:
+    conn, owner: str, entity_id: int, title: str, body: str, source_id: int | None = None, embedding=None,
+    *, replace: bool = True,
+) -> int | None:
+    on_conflict = (
+        "DO UPDATE SET body = EXCLUDED.body, source_id = EXCLUDED.source_id, "
+        "embedding = EXCLUDED.embedding, updated_at = now()"
+        if replace else "DO NOTHING"
+    )
     return await conn.fetchval(
         "INSERT INTO note (owner, entity_id, title, title_norm, body, source_id, embedding) "
         "VALUES ($1, $2, $3, $4, $5, $6, $7) "
-        "ON CONFLICT (owner, entity_id, title_norm) DO UPDATE SET body = EXCLUDED.body, "
-        "source_id = EXCLUDED.source_id, embedding = EXCLUDED.embedding, updated_at = now() RETURNING id",
+        f"ON CONFLICT (owner, entity_id, title_norm) {on_conflict} RETURNING id",
         owner, entity_id, title, normalize_name(title), body, source_id, embedding,
     )
 
 
-async def put_instruction(conn, owner: str, slug: str, text: str, project: str = "") -> None:
+async def put_instruction(
+    conn, owner: str, slug: str, text: str, project: str = "", *, replace: bool = True
+) -> None:
+    on_conflict = (
+        "DO UPDATE SET project = EXCLUDED.project, text = EXCLUDED.text, updated_at = now()"
+        if replace else "DO NOTHING"
+    )
     await conn.execute(
         "INSERT INTO instruction (owner, slug, project, text) VALUES ($1, $2, $3, $4) "
-        "ON CONFLICT (owner, slug) DO UPDATE SET project = EXCLUDED.project, text = EXCLUDED.text, "
-        "updated_at = now()",
+        f"ON CONFLICT (owner, slug) {on_conflict}",
         owner, slug, project, text,
     )
 
@@ -329,6 +339,47 @@ async def enqueue_job(conn, owner: str, kind: str, payload: dict) -> int:
         "INSERT INTO job (owner, kind, payload) VALUES ($1, $2, $3::jsonb) RETURNING id",
         owner, kind, json.dumps(payload),
     )
+
+
+async def lock_session(conn, owner: str, session_id: str) -> None:
+    await _lock(conn, "capture", owner, session_id)
+
+
+async def captured_turn_ids(conn, owner: str, session_id: str) -> set[str]:
+    rows = await conn.fetch(
+        "SELECT jsonb_array_elements_text(payload->'turn_ids') AS id FROM job "
+        "WHERE owner = $1 AND payload->>'session_id' = $2",
+        owner, session_id,
+    )
+    return {row["id"] for row in rows}
+
+
+async def open_capture_job(conn, owner: str, session_id: str, project: str) -> dict | None:
+    row = await conn.fetchrow(
+        "SELECT id, payload::text AS payload FROM job WHERE owner = $1 AND status = 'queued' AND error IS NULL "
+        "AND payload->>'source_kind' = 'capture' AND payload->>'session_id' = $2 AND payload->>'project' = $3 "
+        "ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        owner, session_id, project,
+    )
+    return {"id": row["id"], "payload": json.loads(row["payload"])} if row else None
+
+
+async def reschedule_job(conn, job_id: int, delay_seconds: int, payload: dict) -> None:
+    await conn.execute(
+        "UPDATE job SET payload = $2::jsonb, run_after = now() + make_interval(secs => $3), updated_at = now() "
+        "WHERE id = $1",
+        job_id, json.dumps(payload), delay_seconds,
+    )
+
+
+async def recent_notes(conn, owner: str, entity_ids: list[int], limit: int) -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT n.entity_id, e.name AS entity, n.title, n.title_norm, n.body FROM note n "
+        "JOIN entity e ON e.id = n.entity_id "
+        "WHERE n.owner = $1 AND n.entity_id = ANY($2::bigint[]) ORDER BY n.updated_at DESC LIMIT $3",
+        owner, entity_ids, limit,
+    )
+    return [dict(row) for row in rows]
 
 
 async def claim_job(conn, stale_after_seconds: int) -> dict | None:
