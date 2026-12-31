@@ -1,7 +1,7 @@
 {
   "name": "continuum",
-  "version": "0.1.5",
-  "description": "Persistent memory for Claude Code: memory tools and relevant context on every prompt",
+  "version": "0.2.0",
+  "description": "Persistent memory for Claude Code: memory tools, relevant context on every prompt, and automatic capture",
   "author": { "name": "Aman Singh" },
   "homepage": "https://continuum.sshogunn.org",
   "repository": "https://github.com/SSShogunn/continuum",
@@ -14,6 +14,18 @@
       "description": "Create it on the Connections page at https://continuum.sshogunn.org",
       "sensitive": true,
       "required": true
+    },
+    "auto_capture": {
+      "type": "boolean",
+      "title": "Automatic capture",
+      "description": "Send each prompt and final answer to Continuum so decisions and fixes are remembered",
+      "default": true
+    },
+    "capture_exclude": {
+      "type": "string",
+      "title": "Never capture from",
+      "description": "Comma-separated folder names, paths or git remotes, for example work-repo,github.com/acme",
+      "default": ""
     }
   }
 }

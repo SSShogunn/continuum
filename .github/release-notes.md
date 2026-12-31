@@ -1,4 +1,6 @@
-Persistent memory for Claude Code: memory tools and relevant context on every prompt.
+Persistent memory for Claude Code: memory tools, relevant context on every prompt, and automatic capture.
+
+Automatic capture sends each prompt and final answer to your Continuum server. Turn it off, or exclude folders and repositories, under continuum in `/plugin`.
 
 ## Install
 
