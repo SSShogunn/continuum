@@ -176,10 +176,22 @@ export default function SignInPage() {
     }
   }
 
+  async function handleUseDifferentEmail() {
+    await signIn.reset();
+    setCode("");
+    setPassword("");
+    setNotice(null);
+    setStep("identifier");
+  }
+
   async function handleSso(strategy: "oauth_google" | "oauth_github") {
     setBusy(true);
     setNotice(null);
     try {
+      await signIn.reset();
+      setStep("identifier");
+      setCode("");
+      setPassword("");
       const { error } = await signIn.sso({
         strategy,
         redirectUrl: target,
@@ -294,7 +306,7 @@ export default function SignInPage() {
             </Button>
             <button
               type="button"
-              onClick={() => setStep("identifier")}
+              onClick={handleUseDifferentEmail}
               className="font-mono text-xs text-muted-foreground transition-colors hover:text-card-foreground"
             >
               ← use a different email
@@ -418,6 +430,14 @@ export default function SignInPage() {
             <Button type="submit" disabled={busy || !code} className="w-full">
               Verify
             </Button>
+            <button
+              type="button"
+              onClick={handleUseDifferentEmail}
+              disabled={busy}
+              className="font-mono text-xs text-muted-foreground transition-colors hover:text-card-foreground disabled:opacity-50"
+            >
+              ← use a different email
+            </button>
           </form>
         )}
 
