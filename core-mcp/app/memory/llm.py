@@ -12,14 +12,15 @@ def _client(api_key: str, base_url: str) -> instructor.AsyncInstructor:
     return instructor.from_openai(client, mode=instructor.Mode.JSON_SCHEMA)
 
 
-def model_name() -> str:
-    return os.environ.get("CONTINUUM_FACT_EXTRACTION_MODEL", "").removeprefix("openai/")
+def model_name(capture: bool = False) -> str:
+    chosen = os.environ.get("CONTINUUM_CAPTURE_EXTRACTION_MODEL", "") if capture else ""
+    return (chosen or os.environ.get("CONTINUUM_FACT_EXTRACTION_MODEL", "")).removeprefix("openai/")
 
 
 async def structured_with_usage[T: BaseModel](
-    prompt: str, response_model: type[T], system: str = ""
+    prompt: str, response_model: type[T], system: str = "", model: str = ""
 ) -> tuple[T, int, int]:
-    model = model_name()
+    model = model or model_name()
     api_key = os.environ.get("CONTINUUM_FACT_EXTRACTION_API_KEY", "")
     if not model or not api_key:
         raise RuntimeError("CONTINUUM_FACT_EXTRACTION_MODEL/API_KEY is not set")
