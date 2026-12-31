@@ -1,6 +1,7 @@
 import { useAuth } from "@clerk/react";
 import { Navigate, Outlet } from "react-router-dom";
 import { useRedirectTarget } from "@/lib/redirect-target";
+import { useRememberSignedIn } from "@/lib/returning-visitor";
 
 function AuthLoading() {
   return (
@@ -12,6 +13,7 @@ function AuthLoading() {
 
 export function RequireAuth() {
   const { isLoaded, isSignedIn } = useAuth();
+  useRememberSignedIn(isSignedIn);
 
   if (!isLoaded) return <AuthLoading />;
 

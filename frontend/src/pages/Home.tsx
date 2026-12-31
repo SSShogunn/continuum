@@ -4,6 +4,7 @@ import { useUser } from "@clerk/react";
 import { ArrowRight, Play, RotateCcw } from "lucide-react";
 import { AUTHOR_NAME, AUTHOR_URL } from "@/components/built-by";
 import { ContinuumMark } from "@/components/continuum-mark";
+import { useReturningVisitor } from "@/lib/returning-visitor";
 import demoVideo from "@/assets/continuum-demo.mp4";
 import demoGraphFrame from "@/assets/continuum-demo-graph.jpg";
 import styles from "./Home.module.css";
@@ -253,6 +254,7 @@ export default function Home() {
   const plateRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const signedIn = isLoaded && isSignedIn;
+  const returning = useReturningVisitor(isSignedIn);
   const lastRevision = REVISIONS.length - 1;
 
   const history: number[] = [];
@@ -331,15 +333,22 @@ export default function Home() {
                   <ArrowRight size={16} aria-hidden />
                 </Link>
               ) : (
-                <>
-                  <Link to="/sign-up" className={styles.ctaPrimary}>
-                    Get started
+                returning ? (
+                  <Link to="/sign-in" className={styles.ctaPrimary}>
+                    Welcome back, sign in
                     <ArrowRight size={16} aria-hidden />
                   </Link>
-                  <Link to="/sign-in" className={styles.ctaSecondary}>
-                    Sign in
-                  </Link>
-                </>
+                ) : (
+                  <>
+                    <Link to="/sign-up" className={styles.ctaPrimary}>
+                      Get started
+                      <ArrowRight size={16} aria-hidden />
+                    </Link>
+                    <Link to="/sign-in" className={styles.ctaSecondary}>
+                      Sign in
+                    </Link>
+                  </>
+                )
               )}
             </div>
             <p className={styles.clients}>Works with Claude.ai, Claude Code, and any MCP client.</p>
@@ -532,6 +541,11 @@ export default function Home() {
             {signedIn ? (
               <Link to="/dashboard" className={styles.ctaPrimary}>
                 Go to dashboard
+                <ArrowRight size={16} aria-hidden />
+              </Link>
+            ) : returning ? (
+              <Link to="/sign-in" className={styles.ctaPrimary}>
+                Welcome back, sign in
                 <ArrowRight size={16} aria-hidden />
               </Link>
             ) : (
